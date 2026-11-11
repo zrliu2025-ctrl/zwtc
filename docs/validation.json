@@ -1,0 +1,162 @@
+{
+  "date": "2026-11-11",
+  "backend": {
+    "tests": 52,
+    "passed": 52,
+    "failed": 0
+  },
+  "browser": {
+    "checks": [
+      {
+        "name": "两个真实账号通过邀请码加入同一工作空间",
+        "result": "passed"
+      },
+      {
+        "name": "真实群聊经服务端与 SSE 同步到第二个浏览器",
+        "result": "passed"
+      },
+      {
+        "name": "@ 候选由服务端 Agent 目录提供",
+        "result": "passed"
+      },
+      {
+        "name": "内置扩展对真实文本执行实际计算",
+        "result": "passed"
+      },
+      {
+        "name": "Agent 结果回传到同一真实群聊",
+        "result": "passed"
+      },
+      {
+        "name": "一条 @ 多个 Agent 的消息生成独立真实任务",
+        "result": "passed"
+      },
+      {
+        "name": "注册 Agent 返回一次性真实连接凭证",
+        "result": "passed"
+      },
+      {
+        "name": "连接凭证不写入浏览器持久存储",
+        "result": "passed"
+      },
+      {
+        "name": "真实共享设置同步到其他成员的团队目录",
+        "result": "passed"
+      },
+      {
+        "name": "未知业务 Schema 自动生成参数表单，外部进程返回真实结果",
+        "result": "passed"
+      },
+      {
+        "name": "平台核心未因新增设备业务而修改",
+        "result": "passed"
+      },
+      {
+        "name": "服务端实际结果可下载",
+        "result": "passed"
+      },
+      {
+        "name": "刷新后群聊和真实任务仍可读取",
+        "result": "passed"
+      },
+      {
+        "name": "手机真实会话无横向溢出",
+        "result": "passed"
+      },
+      {
+        "name": "前端无 JavaScript 运行异常",
+        "result": "passed"
+      }
+    ],
+    "errors": []
+  },
+  "channels": {
+    "checks": [
+      {
+        "name": "品牌文字仅保留智物",
+        "result": "passed"
+      },
+      {
+        "name": "提供的原始透明 PNG 原样展示",
+        "result": "passed"
+      },
+      {
+        "name": "新标志在顶栏成功加载",
+        "result": "passed"
+      },
+      {
+        "name": "顶栏名称可点击并显示当前频道",
+        "result": "passed"
+      },
+      {
+        "name": "创建频道后进入实际的新网络",
+        "result": "passed"
+      },
+      {
+        "name": "Agent 列表按新网络重新加载",
+        "result": "passed"
+      },
+      {
+        "name": "切回频道可恢复原网络消息",
+        "result": "passed"
+      },
+      {
+        "name": "原网络迟到的请求不会覆盖当前频道",
+        "result": "passed"
+      },
+      {
+        "name": "刷新后保留选中的频道",
+        "result": "passed"
+      },
+      {
+        "name": "手机端保留频道入口",
+        "result": "passed"
+      },
+      {
+        "name": "频道支持按名称搜索",
+        "result": "passed"
+      },
+      {
+        "name": "Escape 关闭频道列表并恢复焦点",
+        "result": "passed"
+      },
+      {
+        "name": "手机频道菜单与页面无横向溢出",
+        "result": "passed"
+      },
+      {
+        "name": "手机端可实际切换网络",
+        "result": "passed"
+      },
+      {
+        "name": "深色外观保留原标志和频道菜单",
+        "result": "passed"
+      },
+      {
+        "name": "没有前端运行异常",
+        "result": "passed"
+      }
+    ],
+    "errors": []
+  },
+  "worker": {
+    "built_worker_smoke": "passed",
+    "hosted_deployment": "not published; existing external source push still awaits explicit authorization"
+  },
+  "social_login": {
+    "isolated_provider_tests": 15,
+    "provider_live_authorization": "not run: application credentials not configured",
+    "ui_icons_below_primary_action": true,
+    "ui_provider_labels_hidden": true,
+    "ui_unconfigured_feedback_checked": true,
+    "ui_light_and_dark_checked": true,
+    "ui_narrow_window_width": 477
+  },
+  "release": {
+    "date": "2026-11-11",
+    "build": "passed",
+    "worker_verification": "passed",
+    "default_channel": "wnds 实验室",
+    "task_center_optimization": "paused; unfinished files retained outside release"
+  }
+}

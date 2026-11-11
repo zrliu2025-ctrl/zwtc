@@ -1,0 +1,1 @@
+ALTER TABLE `invitations` ADD `last_claim_key` text;

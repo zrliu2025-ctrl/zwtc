@@ -1,0 +1,15 @@
+{
+  "schema_version":"1.0",
+  "agent_key":"example.text-worker",
+  "name":"独立文本 Agent",
+  "description":"运行在独立进程中的真实 Agent，根据输入统计字符、词段和行数。",
+  "version":"1.0.0",
+  "metadata":{"category":"business","icon":"research","color":"#62a99e"},
+  "capabilities":[{
+    "id":"text.statistics",
+    "name":"统计文本",
+    "effect":"read",
+    "input_schema":{"type":"object","properties":{"text":{"type":"string","minLength":1,"maxLength":16000}},"required":["text"],"additionalProperties":false},
+    "output_schema":{"type":"object","properties":{"characters":{"type":"integer"},"lines":{"type":"integer"},"summary":{"type":"string"}},"required":["characters","lines","summary"],"additionalProperties":false}
+  }]
+}

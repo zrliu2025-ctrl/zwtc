@@ -1,35 +1,16 @@
-智物 Zhiwu 协作空间交互原型
+智物 Zhiwu 协作平台 · 可运行前后端框架 0.2
 
-这是依照产品方案制作的浏览器原型，采用 macOS 的简约视觉和 Telegram 的会话交互方式。
+完整说明请阅读 README.md。
 
-可以体验
-1. 人和 Agent 的群聊、私聊、新建群聊和成员邀请。
-2. 输入 @ 或点击 @ 图标，搜索并选择 Agent；Enter 发送，Shift Enter 换行。
-3. 生成协作任务、查看分工、暂停或继续、取消、等待补充与审批、查看并下载成果。
-4. 三步接入自己的 Agent，加入工作群，通过 @ 调用。
-5. 在仅自己、团队空间和指定工作群之间配置能力共享；复制模板和导出接入清单。
-6. 在资源详情中切换演示状态，体验离线设备等待与恢复执行。
-7. 使用全局搜索（Cmd/Ctrl K）、浅色或深色外观。
+本地：Node.js 24+，npm ci，然后 npm run dev。
+打开 http://127.0.0.1:4317，首次创建真实账号。
+数据保存在 .data/zhiwu.sqlite，支持跨浏览器账号与群聊同步。
 
-原型边界
-全部业务、模型响应、设备回执和权限状态为演示。
-状态保存在当前浏览器的 localStorage 中，不上传文件，不调用真实模型或设备。
-私有 Site 托管只负责交付原型页面，不构成多用户业务后端。
-新 Agent 的服务地址仅做本地格式校验。
-可在设置里重置演示数据。
+Agent 接入协议：docs/agent-protocol.md
+架构说明：docs/architecture.md
+外部 Agent 示例：examples/ 与 sdk/agent.mjs
+验证：npm test
+Worker 构建：npm run build
 
-源文件
-dist/index.html
-dist/style.css
-dist/app.js
-.openai/hosting.json 为关联的 Sites 项目标识。
-
-本地查看
-使用静态 HTTP 服务器提供 dist 目录，例如：
-python3 -m http.server 4317 --bind 127.0.0.1 --directory dist
-浏览器打开 http://127.0.0.1:4317/
-
-验证
-qa 目录保留桌面与手机布局截图以及交互检查脚本。
-交互检查覆盖消息、@、协作任务、状态保留、接入共享、审批和设备恢复。
-脚本引用本次环境的 Node / Playwright 路径，在其他环境运行时需调整。
+已由真实后端保存消息、Agent 注册、共享、任务与回传状态。
+内置参考 Agent 实际计算文本；真实模型和设备按需配置各自 Agent 进程。

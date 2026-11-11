@@ -1,0 +1,6 @@
+{
+  "schema_version":"1.0","agent_key":"example.model-worker","name":"模型助手",
+  "description":"通过独立 Agent 调用你配置的 vLLM 或兼容模型接口。模型地址和密钥只放在 Agent 进程中。",
+  "version":"1.0.0","metadata":{"category":"model","icon":"spark","color":"#5789e5"},
+  "capabilities":[{"id":"model.respond","name":"模型推理","effect":"read","input_schema":{"type":"object","properties":{"text":{"type":"string","minLength":1,"maxLength":16000}},"required":["text"],"additionalProperties":false},"output_schema":{"type":"object","properties":{"content":{"type":"string","minLength":1},"model":{"type":"string"},"summary":{"type":"string"}},"required":["content","model","summary"],"additionalProperties":false}}]
+}
