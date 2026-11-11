@@ -29,6 +29,27 @@
       "when": 1794394220792,
       "tag": "0003_sleepy_ego",
       "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "6",
+      "when": 1794411199994,
+      "tag": "0004_gorgeous_scourge",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "6",
+      "when": 1794411690050,
+      "tag": "0005_white_chronomancer",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "6",
+      "when": 1794413042208,
+      "tag": "0006_office_notification_backfill",
+      "breakpoints": true
     }
   ]
 }

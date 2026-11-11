@@ -1,6 +1,6 @@
 {
   "name": "zhiwu-workspace",
-  "version": "0.2.0",
+  "version": "0.3.0",
   "private": true,
   "type": "module",
   "engines": {
@@ -13,7 +13,9 @@
     "db:generate": "drizzle-kit generate",
     "test": "node --test test/*.test.mjs",
     "agent:text": "node examples/text-agent.mjs",
-    "agent:model": "node examples/model-agent.mjs"
+    "agent:model": "node examples/model-agent.mjs",
+    "test:soak": "node scripts/soak-office.mjs",
+    "backup": "node scripts/backup.mjs"
   },
   "dependencies": {
     "@cfworker/json-schema": "4.1.6",
