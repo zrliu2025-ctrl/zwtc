@@ -1,8 +1,8 @@
 {
   "date": "2026-11-11",
   "backend": {
-    "tests": 52,
-    "passed": 52,
+    "tests": 58,
+    "passed": 58,
     "failed": 0
   },
   "browser": {
@@ -158,5 +158,22 @@
     "worker_verification": "passed",
     "default_channel": "wnds 实验室",
     "task_center_optimization": "paused; unfinished files retained outside release"
+  },
+  "task_center": {
+    "desktop": "1280x720",
+    "mobile": "390x844",
+    "checks": [
+      "状态分类、搜索、来源会话筛选和排序",
+      "只看待我处理",
+      "SDK 等待补充与审批后恢复原任务并回传真实结果",
+      "无效输入显示表单错误并恢复输入焦点",
+      "失败任务展示真实解析原因",
+      "暂停与继续任务",
+      "返回来源群聊并定位发起消息",
+      "手机列表、横向看板和全宽任务抽屉无页面溢出",
+      "手机键盘焦点循环与 Escape 关闭后焦点恢复",
+      "真实 SSE 任务状态更新前后列表滚动位置均为 829.5px"
+    ],
+    "core_changes_required": false
   }
 }
