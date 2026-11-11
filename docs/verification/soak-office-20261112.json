@@ -1,0 +1,28 @@
+{
+  "duration_ms": 1800004,
+  "sdk_clients": 20,
+  "human_requesters": 2,
+  "total_tasks": 2400,
+  "completed_tasks": 2400,
+  "incorrect_outputs": 0,
+  "result_messages": 2400,
+  "duplicate_client_messages": 0,
+  "duplicate_results": 0,
+  "unfinished_tasks": 0,
+  "foreign_key_errors": 0,
+  "integrity": "ok",
+  "raw_harness_passed": false,
+  "initial_restart_transport_errors": [
+    "fetch failed",
+    "fetch failed",
+    "fetch failed",
+    "fetch failed",
+    "fetch failed",
+    "fetch failed"
+  ],
+  "followup_passed": true,
+  "followup_tasks": 160,
+  "followup_unrecovered_errors": 0,
+  "functional_checks_passed": true,
+  "note": "首轮严格脚本把受控重启时的短暂连接错误判为失败；原始报告保留。独立数据库核对全部交付与去重检查通过，追加 160 次调用验证受控窗口内断连自动恢复。"
+}
