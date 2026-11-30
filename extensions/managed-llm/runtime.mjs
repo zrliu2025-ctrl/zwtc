@@ -59,6 +59,20 @@ export function managedLlmRuntime(s,{models,studio,serviceApis,invokeModel,scrub
    return tool(name,args,key);
   }
   try{
+   if(job.capability_id==='printer.print'&&serviceApis?.print&&(a.runtime==='service_api'||a.runtime==='pull')){
+    await check();
+    let seq=0;
+    const output=await serviceApis.print(s,a,job,{check,signal:controller.signal,
+     checkpoint:data=>event('checkpoint',data,'print-'+(++seq)),
+     progress:message=>event('progress',{message},'print-'+(++seq))});
+    await check();
+    if(output.uncertain){
+     await event('message',{message:output.uncertain},'receipt');
+     await event('effect_unknown',{message:output.uncertain},'unknown');
+    }
+    else await event('completed',{output},'done');
+    return;
+   }
    await check();await event('progress',{percent:15,message:a.runtime==='service_api'?'正在读取服务接口':'正在整理上下文'},'context');
    if(a.runtime==='service_api'){
     const output=await serviceApis.execute(s,a,job,controller.signal);await check();
@@ -91,15 +105,16 @@ export function managedLlmRuntime(s,{models,studio,serviceApis,invokeModel,scrub
    const output={message,content:answer.slice(0,30000),sources,artifacts,work_items};
    await check();await event('completed',{output},'done');
   }catch(error){
-   if(!closing)await event('failed',{message:String(error?.message||'模型执行失败').slice(0,300)},'failed').catch(e=>{if(!['LEASE_LOST','CONCURRENT_EVENT','TASK_NOT_FOUND'].includes(e.code))throw e;});
+   const message=String(error?.message||'任务执行失败').slice(0,300);
+   if(!closing)await event('failed',{message,...(job.capability_id==='printer.print'?{output:{message,content:message}}:{})},'failed').catch(e=>{if(!['LEASE_LOST','CONCURRENT_EVENT','TASK_NOT_FOUND'].includes(e.code))throw e;});
   }finally{clearInterval(timer);await checking;}
  }
  async function pump(){
   if(closing||active.size>=concurrency)return;
-  const candidates=await rows(s.db,"SELECT DISTINCT a.* FROM agents a JOIN tasks t ON t.agent_id=a.id WHERE (a.runtime='studio' OR (? AND a.runtime='managed_llm') OR (? AND a.runtime='service_api')) AND a.enabled=1 AND (t.status='queued' OR (t.status='running' AND t.lease_expires_at<?)) ORDER BY t.created_at",models?1:0,serviceApis?1:0,Date.now());
+  const candidates=await rows(s.db,"SELECT DISTINCT a.* FROM agents a JOIN tasks t ON t.agent_id=a.id WHERE (a.runtime='studio' OR (? AND a.runtime='managed_llm') OR (? AND (a.runtime='service_api' OR (a.runtime='pull' AND a.agent_key='device.hp-office-printer' AND t.capability_id='printer.print')))) AND a.enabled=1 AND (t.status='queued' OR (t.status='running' AND t.lease_expires_at<?)) ORDER BY t.created_at",models?1:0,serviceApis?1:0,Date.now());
   for(const a of candidates){
    if(closing||active.size>=concurrency)break;if(active.has(a.id))continue;
-   const job=await s.claimTask(a);if(!job)continue;
+   const job=await s.claimTask(a,a.runtime==='pull');if(!job)continue;
    const controller=new AbortController(),done=run(a,job,controller).catch(()=>console.error('托管模型任务状态回传失败')).finally(()=>active.delete(a.id));
    active.set(a.id,{controller,done});
   }

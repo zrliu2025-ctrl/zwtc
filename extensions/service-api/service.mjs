@@ -1,17 +1,19 @@
-import {body,fail,json,now,one,statement,text} from '../../core/util.mjs';
+import {normalizeManifest} from '../../core/contracts.mjs';
+import {createPrintPlanner,printCapability,printDocument} from '../printer/print.mjs';
+import {body,changeStatement,fail,json,now,one,statement,text} from '../../core/util.mjs';
 import {masterKey,encryptSecret,decryptSecret} from '../managed-llm/crypto.mjs';
 import {discoverOperations,queryName,read,readPath,readWindowsPrinterCommand,renderReply,renderResult,serviceCatalog} from './connector.mjs';
 
 const prefix='/api/service-agents';
-function manifest(name,category){
+function manifest(name,category,printing=false){
  return {schema_version:'1.0',version:'1.0.0',agent_key:'service.'+crypto.randomUUID(),name,
   description:'直接查询已接入服务并返回结果。',metadata:{category,icon:category==='device'?'device':'network'},
-  capabilities:[{id:'service.read',name:'查询服务',effect:'read',input_schema:{type:'object',properties:{text:{type:'string',maxLength:16000}},required:['text'],additionalProperties:false},output_schema:{type:'object',properties:{content:{type:'string'},message:{type:'string'}},required:['content','message'],additionalProperties:false}}]};
+  capabilities:[{id:'service.read',name:'查询服务',effect:'read',input_schema:{type:'object',properties:{text:{type:'string',maxLength:16000}},required:['text'],additionalProperties:false},output_schema:{type:'object',properties:{content:{type:'string'},message:{type:'string'}},required:['content','message'],additionalProperties:false}},...(printing?[printCapability]:[])]};
 }
 function pathWithQuery(path,param,input){
  return param?path+'?'+new URLSearchParams([[param,text(input,'查询内容',2000)]]):path;
 }
-export function serviceAgents(databasePath,rawPresets,openCredentials){
+export function serviceAgents(databasePath,rawPresets,openCredentials,planPrint=createPrintPlanner()){
  const key=masterKey(databasePath),catalog=serviceCatalog(rawPresets);
  async function owned(s,uid,aid){
   const row=await one(s.db,'SELECT sc.*,a.workspace_id,a.owner_id,a.name FROM agent_service_connections sc JOIN agents a ON a.id=sc.agent_id WHERE a.id=? AND a.owner_id=?',aid,uid);
@@ -32,6 +34,50 @@ export function serviceAgents(databasePath,rawPresets,openCredentials){
   if(req.method==='GET'&&/^agt_[a-zA-Z0-9]+$/.test(action)){
    const r=await owned(s,uid,action);
    return json({queries:JSON.parse(r.read_rules),name:r.name,url:r.base_url,path:r.read_path,query_param:r.query_param,has_token:!!r.token_enc,verified_at:r.verified_at});
+  }
+  if(action==='confirm-print'&&req.method==='POST'){
+   const d=await body(req);
+   const t=await one(s.db,"SELECT * FROM tasks WHERE id=? AND requested_by=? AND capability_id='printer.print' AND effect='external_write'",d.task_id,uid);
+   if(!t)fail(404,'PRINT_TASK','找不到你发起的打印任务');
+   await s.conversation(t.conversation_id,uid);
+   const previous=JSON.parse(t.output||'null');
+   if(t.status==='completed'&&previous?.confirmation==='requester')return json({status:'completed',deduplicated:true});
+   const saved=JSON.parse(t.checkpoint||'{}');
+   if(t.status!=='waiting_external'||t.effect_status!=='unknown'||!saved?.submitting||d.revision!==t.revision)fail(409,'PRINT_CHANGED','打印任务状态已变更，请刷新后核对。');
+   const remoteId=saved.remoteId||null;
+   const title=saved.plan?.title||'PDF',direction={landscape:'横向',portrait:'纵向',auto:'自动方向'}[saved.plan?.orientation];
+   const message='发起人已现场确认《'+title+'》出纸（'+direction+'，'+saved.plan.copies+' 份）。'+(remoteId?'Windows 作业编号 '+remoteId+'。':'');
+   const output={message,content:message,confirmation:'requester',remoteId},payload={output,confirmed_by:uid,source:'physical_observation'};
+   const key='print-confirmed-by-requester',at=now(),guard='EXISTS(SELECT 1 FROM tasks WHERE id=? AND last_event_key=?)';
+   const result=await s.db.batch([
+    statement(s.db,"UPDATE tasks SET status='completed',effect_status='reported_confirmed',waiting=NULL,output=?,updated_at=?,revision=revision+1,last_event_key=? WHERE id=? AND revision=? AND status='waiting_external' AND effect_status='unknown'",[JSON.stringify(output),at,key,t.id,t.revision]),
+    statement(s.db,"INSERT OR IGNORE INTO task_events(task_id,event_key,fingerprint,type,payload,created_at) SELECT ?,?,?,'completed',?,? WHERE "+guard,[t.id,key,key,JSON.stringify(payload),at,t.id,key]),
+    statement(s.db,"INSERT OR IGNORE INTO messages(id,conversation_id,sender_id,text,kind,metadata,created_at) SELECT ?,?,?,?,'task_output',?,? WHERE "+guard,['msg-'+t.id+'-'+key,t.conversation_id,t.agent_id,message,JSON.stringify({task_id:t.id,artifact_task_id:t.id}),at,t.id,key]),
+    statement(s.db,"INSERT OR IGNORE INTO changes(id,workspace_id,conversation_id,type,entity_id,created_at) SELECT ?,?,?,'task.completed',?,? WHERE "+guard,[t.id+'-'+key,t.workspace_id,t.conversation_id,t.id,at,t.id,key]),
+    ...s.office.signalStatements(t,key),...s.office.taskEventStatements(t,'completed',payload,key)
+   ]);
+   if(!result[0].meta.changes)fail(409,'PRINT_CHANGED','结果已更新，请刷新查看。');
+   return json({status:'completed',remoteId});
+  }
+  if(action==='enable-print'&&req.method==='POST'){
+   const d=await body(req),row=await owned(s,uid,d.agent_id);
+   const preset=catalog.resolve(row.base_url).preset;
+   if(preset?.adapter!=='windows-printer'||!preset.printing)fail(403,'PRINT_DISABLED','请先在设备预设中启用实体打印');
+   const agent=await one(s.db,'SELECT a.*,v.manifest FROM agents a JOIN agent_versions v ON v.agent_id=a.id AND v.version=a.version WHERE a.id=?',d.agent_id);
+   if(agent.runtime!=='service_api'&&!(agent.runtime==='pull'&&agent.agent_key==='device.hp-office-printer'))fail(400,'PRINT_AGENT','仅支持已绑定的打印机助手');
+   const current=JSON.parse(agent.manifest);
+   if(current.capabilities.some(c=>c.id===printCapability.id))return json({version:agent.version});
+   const parts=agent.version.split('.').map(Number);
+   const version=[parts[0],parts[1],parts[2]+1].join('.');
+   const next=normalizeManifest({...current,version,description:'查询设备、按聊天要求排版文稿和打印 PDF。',capabilities:[...current.capabilities,printCapability]});
+   await s.db.batch([
+    statement(s.db,'INSERT OR IGNORE INTO agent_versions(agent_id,version,manifest,created_at) SELECT ?,?,?,? WHERE EXISTS(SELECT 1 FROM agents WHERE id=? AND version=?)',[agent.id,version,JSON.stringify(next),now(),agent.id,agent.version]),
+    statement(s.db,'UPDATE agents SET version=?,description=? WHERE id=? AND version=? AND EXISTS(SELECT 1 FROM agent_versions WHERE agent_id=? AND version=? AND manifest=?)',[version,next.description,agent.id,agent.version,agent.id,version,JSON.stringify(next)]),
+    changeStatement(s.db,{workspaceId:row.workspace_id,audienceUserId:agent.scope==='private'?uid:null,type:'agent.updated',entityId:agent.id})
+   ]);
+   const published=await one(s.db,'SELECT v.manifest FROM agents a JOIN agent_versions v ON v.agent_id=a.id AND v.version=a.version WHERE a.id=?',agent.id);
+   if(!JSON.parse(published.manifest).capabilities.some(c=>c.id===printCapability.id&&c.effect==='external_write'))fail(409,'SERVICE_CONFLICT','助手版本已更新，请重试');
+   return json({version});
   }
   if(action==='bind-printer'&&req.method==='POST'){
    const d=await body(req);
@@ -77,7 +123,7 @@ export function serviceAgents(databasePath,rawPresets,openCredentials){
   }
   const name=text(d.name,'Agent 名称',32);
   if(config.api_key&&name.includes(config.api_key))fail(400,'SERVICE_NAME','请从 Agent 名称中移除令牌。');
-  const registered=await s.registerAgent(uid,w.id,manifest(name,config.preset?.category||'business'),{runtime:'service_api',scope:'private',configStatement:aid=>statement(s.db,'INSERT INTO agent_service_connections(agent_id,base_url,read_path,query_param,read_rules,token_enc,verified_at) VALUES(?,?,?,?,?,?,?)',[aid,config.base_url,path,param,JSON.stringify(rules),encrypted,stamp])});
+  const registered=await s.registerAgent(uid,w.id,manifest(name,config.preset?.category||'business',config.preset?.printing===true),{runtime:'service_api',scope:'private',configStatement:aid=>statement(s.db,'INSERT INTO agent_service_connections(agent_id,base_url,read_path,query_param,read_rules,token_enc,verified_at) VALUES(?,?,?,?,?,?,?)',[aid,config.base_url,path,param,JSON.stringify(rules),encrypted,stamp])});
   return json({agent_id:registered.agent_id,verified_at:stamp},201);
  }
  async function execute(s,agent,job,signal){
@@ -120,5 +166,28 @@ export function serviceAgents(databasePath,rawPresets,openCredentials){
    state:['idle','processing','stopped'].includes(data.state)?data.state:'unknown',accepting_jobs:typeof data.accepting_jobs==='boolean'?data.accepting_jobs:null,
    queued_jobs:Number.isSafeInteger(data.queued_jobs)?data.queued_jobs:null,reasons:Array.isArray(data.reasons)?data.reasons.filter(v=>typeof v==='string').slice(0,24).map(safe):[]};
  }
- return {route,execute,printerReading};
+ async function print(s,agent,job,hooks){
+  if(job.capability?.effect!=='external_write'||job.capability_id!=='printer.print')fail(403,'PRINT_CAPABILITY','该任务没有打印权限');
+  const connection=async()=>{
+   const row=await one(s.db,'SELECT sc.* FROM agent_service_connections sc JOIN agents a ON a.id=sc.agent_id WHERE sc.agent_id=? AND a.enabled=1',agent.id);
+   if(!row)fail(404,'PRINT_CONNECTION','打印机连接已停用');
+   const target=catalog.resolve(row.base_url);
+   if(!target.preset?.printing||target.preset.adapter!=='windows-printer')fail(403,'PRINT_DISABLED','此设备未开放实体打印');
+   return {...target,api_key:decryptSecret(row.token_enc,key)};
+  };
+  const loadPdf=async file=>{
+   const url=new URL('http://localhost/api/agent/files/'+encodeURIComponent(file.id));
+   url.searchParams.set('task_id',job.task_id);url.searchParams.set('version',String(file.version));
+   const response=await s.office.agentRoute(agent,new Request(url,{headers:{'x-task-lease':job.lease_token}}),url);
+   if(!response?.ok)fail(403,'PRINT_FILE','无法读取本任务已授权的 PDF 附件');
+   return new Uint8Array(await response.arrayBuffer());
+  };
+  const previousJob=async id=>{
+   const row=await one(s.db,"SELECT checkpoint,output FROM tasks WHERE agent_id=? AND conversation_id=? AND requested_by=? AND capability_id='printer.print' AND json_extract(checkpoint,'$.remoteId') IS NOT NULL AND (? IS NULL OR json_extract(checkpoint,'$.remoteId')=?) ORDER BY created_at DESC LIMIT 1",agent.id,job.conversation_id,job.requester_id,id||null,id||null);
+   const saved=row&&JSON.parse(row.checkpoint);
+   return /^[a-f0-9]{32}$/.test(saved?.remoteId)?{...saved,confirmedByRequester:JSON.parse(row.output||'null')?.confirmation==='requester'}:null;
+  };
+  return printDocument({job,planner:planPrint,connection,loadPdf,previousJob,...hooks});
+ }
+ return {route,execute,printerReading,print};
 }

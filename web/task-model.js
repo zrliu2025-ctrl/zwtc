@@ -8,6 +8,7 @@ export function adaptTask(t){
 }
 export function taskAction(t,{userId,role}={}){
  const controls=!!userId&&(t.requestedBy===userId||['owner','admin'].includes(role)),unknown=t.effectStatus==='unknown'||t.waiting?.effect_unknown;
+ if(unknown&&t.status==='waiting_external'&&t.capability?.id==='printer.print'&&t.requestedBy===userId)return {label:'已看到出纸，确认完成',action:'confirm-print',mine:true,hint:'现场看到本次打印成品后，可确认任务完成。'};
  if(unknown)return {label:'核对执行结果',action:'task-open-chat',mine:controls||!!t.waiting?.assigned_to?.includes(userId),hint:'外部操作结果未确认，请回到来源对话核对。'};
  if(t.status==='paused')return {label:controls?'继续任务':'查看详情',action:controls?'resume-task':'task',mine:controls,hint:'任务已暂停，等待发起者或管理员继续。'};
  if(t.status.startsWith('waiting_')){

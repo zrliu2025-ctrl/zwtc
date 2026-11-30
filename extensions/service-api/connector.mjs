@@ -33,7 +33,7 @@ export function serviceCatalog(raw='[]'){
  const presets=config.map(item=>({
   name:text(item.name,'服务名称',32),url:canonical(item.url),category:item.category==='device'?'device':'business',
   path:item.path?readPath(item.path):'',queries:readRules(item.queries),
-  ...(item.category==='device'&&item.adapter==='windows-printer'?{adapter:'windows-printer'}:{})
+  ...(item.category==='device'&&item.adapter==='windows-printer'?{adapter:'windows-printer',...(item.printing===true?{printing:true}:{})}:{})
  }));
  return {presets,resolve(value){
   const base=canonical(value),preset=presets.find(x=>x.url===base);
