@@ -10,3 +10,6 @@ coverage/
 web/prototype-original.js
 server/generated-assets.mjs
 dist/
+
+.model-secret.key
+.model-secret.key.*.tmp

@@ -66,3 +66,12 @@ export const secretaryFollowups=sqliteTable('secretary_followups',{
  sourceMessage:text('source_message').references(()=>messages.id),title:text('title').notNull(),
  assignee:text('assignee').notNull(),dueAt:integer('due_at').notNull(),status:text('status').notNull().default('open')
 },t=>[index('secretary_due').on(t.status,t.dueAt)]);
+
+export const agentModelConfigs=sqliteTable('agent_model_configs',{
+ agentId:text('agent_id').primaryKey().references(()=>agents.id),
+ deployment:text('deployment').notNull(),protocol:text('protocol').notNull(),
+ baseUrl:text('base_url').notNull(),modelName:text('model_name').notNull(),
+ apiKeyEnc:text('api_key_enc'),apiKeyHint:text('api_key_hint'),customHeadersEnc:text('custom_headers_enc'),
+ personaConfig:text('persona_config').notNull(),runtimeConfig:text('runtime_config').notNull(),
+ lastVerifiedAt:integer('last_verified_at'),updatedAt:integer('updated_at').notNull()
+});

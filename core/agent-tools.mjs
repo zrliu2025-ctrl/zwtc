@@ -138,7 +138,10 @@ export function createAgentTools({db,services,office,fileStore}){
  async function agentRoute(a,request,url){
   if(url.pathname==='/api/agent/artifacts/pdf')return pdfArtifact(a,request,url);
   if(url.pathname!=='/api/agent/tools')return null;if(request.method!=='POST')fail(405,'METHOD_NOT_ALLOWED','请使用 POST');
-  const d=await body(request);if(!Object.hasOwn(schemas,d.tool))fail(400,'UNKNOWN_DATA_TOOL','数据工具不存在');validate(schemas[d.tool],d.args||{},'工具参数');const t=await authorize(a,d),args=d.args||{};
+  return json(await execute(a,await body(request)));
+ }
+ async function execute(a,d){
+  if(!Object.hasOwn(schemas,d.tool))fail(400,'UNKNOWN_DATA_TOOL','数据工具不存在');validate(schemas[d.tool],d.args||{},'工具参数');const t=await authorize(a,d),args=d.args||{};
   let result;
   if(writeDataTools.includes(d.tool)){const key=text(d.action_key,'操作标识',64);result=await write(t,d.tool,args,key,await hash(stable({tool:d.tool,args})));}
   else if(d.tool==='conversation.read')result=await conversationRead(t,args);
@@ -146,7 +149,7 @@ export function createAgentTools({db,services,office,fileStore}){
   else if(d.tool==='files.read')result=await readText(t,args.file_id);
   else if(d.tool==='knowledge.search')result=await searchKnowledge(t,args);
   else result=await readWorks(t);
-  return json(result);
+  return result;
  }
- return {agentRoute};
+ return {agentRoute,execute};
 }
