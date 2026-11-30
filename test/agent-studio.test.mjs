@@ -246,3 +246,54 @@ test('指定成员范围随草稿保存、发布及换人，只给授权的频�
  await api(sharingPath,{scope:'private'});assert.ok(!await visible(ben));
  await api(sharingPath,{scope:'team'});assert.ok(await visible(ben));assert.ok(await visible(ada));
 });
+
+test('能力卡与对话联动、点选微调和页内试用沿用真实草稿且不会完成发布前试测',async t=>{
+ const {api,req,create}=await fixture(t),p=root+'/'+(await create()).draft.id;
+ const ask=message=>api(p+'/chat',{message}),choice=(id,key,value)=>api(p+'/adjust',{kind:'option',id,key,value});
+ let state=await ask('请帮我添加中英翻译');assert.equal(state.messages.at(-1).card_id,'translate');
+ assert.deepEqual((await api(p)).messages,state.messages);
+ assert.equal((await api(p+'/card',{card_id:'translate',enabled:true})).revision,state.revision);
+ await choice('translate','tone','商务正式');state=await choice('translate','format','中英对照');
+ assert.match(state.draft.skills[0].sop_markdown,/译文风格：商务正式/);
+ const input='明天下午三点开会，可以吗？';
+ let demo=await api(p+'/preview',{revision:state.revision,test_input:input});
+ assert.match(demo.reply,/明天下午三点.*\nWould 3 p.m./);assert.equal((await api(p)).tested_revision,null);
+ assert.equal((await req(p+'/publish',{})).code,409);
+ state=await choice('translate','tone','群内自然口语');assert.doesNotMatch(state.draft.skills[0].sop_markdown,/译文风格：商务正式/);
+ demo=await api(p+'/preview',{test_input:input});assert.match(demo.reply,/Does 3 tomorrow/);
+ state=await ask('移除「中英翻译」');assert.ok(!state.draft.skills.length);assert.equal((await req(p+'/preview',{test_input:input})).code,409);
+ assert.equal((await req(p+'/adjust',{kind:'option',id:'translate',key:'abbr',value:'保留原样'})).code,400);
+});
+test('一键装配、故障联动、逐项审批与撤卡同步，试用仅模拟',async t=>{
+ const {api,req,create,app}=await fixture(t),p=root+'/'+(await create()).draft.id;
+ await api(p+'/draft',{patch:{category:'device',name:'设备值班'}});
+ const setup=d=>api(p+'/adjust',d);await setup({kind:'bundle'});
+ await setup({kind:'link',value:'linked'});
+ const preview=()=>api(p+'/preview',{scenario:'device_fault',test_input:'设备故障 E04'});
+ let demo=await preview();assert.deepEqual(demo.tool_calls.map(c=>c.tool),['device.status','notify','work_item.create']);
+ await setup({kind:'option',id:'work',key:'approval',value:'每次建单先确认'});
+ demo=await preview();assert.equal(demo.status,'approval_required');assert.ok(demo.tool_calls.every(c=>c.status==='held'));
+ assert.equal(app.db.sqlite.prepare('SELECT count(*) n FROM work_items').get().n,0);
+ await setup({kind:'option',id:'work',key:'approval',value:'超 300 元先确认'});
+ const budget=amount=>api(p+'/preview',{scenario:'device_fault',test_input:'报修预算 '+amount+' 元'});
+ assert.equal((await budget(450)).status,'approval_required');assert.equal((await budget(200)).status,'completed');
+ assert.equal((await req(p+'/adjust',{kind:'guard',id:'purchase',value:'自动执行'})).code,400);
+ const removed=await api(p+'/card',{card_id:'work',enabled:false});
+ assert.equal(removed.designer.linked,false);assert.ok(!removed.draft.allowed_tools.includes('work_item.create'));
+ assert.ok(!removed.draft.triggers.some(t=>t.condition==='设备报告故障'));
+});
+
+test('参考资料随消息保存；清空的模型动作列表也遵守回复前审批',async t=>{
+ const {api,req,create}=await fixture(t),s=await create(),p=root+'/'+s.draft.id;
+ const references=[{name:'内部术语.md',excerpt:'API 统一译为应用程序接口。'}];
+ const input='根据参考资料调整专业术语。';
+ const chat=await api(p+'/chat',{message:input,references});
+ assert.deepEqual(chat.messages[0],{role:'user',content:input,references});assert.deepEqual((await api(p)).messages,chat.messages);
+ assert.equal((await req(p+'/chat',{message:input,references:[{}]})).code,400);
+ const d=(await api(p+'/card',{card_id:'translate',enabled:true})).draft;
+ d.guardrails.L3_approval_required=['回复咨询：先问过我'];
+ let requests=0;
+ const model={call:async name=>{assert.equal(name,'preview_text');requests++;return {tools:[],level:'L1',rule:'',reply:'需先确认的回复'};}};
+ const result=await runHarness(model,d,{input:'会议几点？',preview:true});
+ assert.equal(requests,1);assert.equal(result.status,'approval_required');assert.doesNotMatch(result.reply,/需先确认的回复/);
+});

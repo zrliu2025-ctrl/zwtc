@@ -5,13 +5,15 @@ import {redactSecrets} from '../steward/responses.mjs';
 import {applyPatch,blank,manifest,obj,readiness,str,sharedTemplate,tools} from './blueprint.mjs';
 import {assertReady,casesFor,runHarness,tailor} from './harness.mjs';
 
-import {capabilityCards,configureCard} from './capability-cards.mjs';
+import {capabilityCards,configureCard,cardTurns,matchCardRequest} from './capability-cards.mjs';
+
+import {adjustDraft,designerState,withoutBrokenWorkflow} from './designer.mjs';
 
 const base='/api/agent-studio/';
 function changed(){fail(409,'STUDIO_CHANGED','草稿已有新版本，请重新打开后继续。');}
 function view(row,mock){
  const draft=JSON.parse(row.draft);
- return {draft,...(row.sharing?{sharing:JSON.parse(row.sharing)}:{}),cards:capabilityCards,tool_labels:tools,editing_agent_id:row.editing_agent_id,revision:row.revision,tested_revision:row.tested_revision,messages:JSON.parse(row.messages),mock_mode:mock,...readiness(draft)};
+ return {draft,designer:designerState(draft),...(row.sharing?{sharing:JSON.parse(row.sharing)}:{}),cards:capabilityCards,tool_labels:tools,editing_agent_id:row.editing_agent_id,revision:row.revision,tested_revision:row.tested_revision,messages:JSON.parse(row.messages),mock_mode:mock,...readiness(draft)};
 }
 function eventStream(work){
  const enc=new TextEncoder();
@@ -51,7 +53,7 @@ export function agentStudio(model,models){
    await run(db,'INSERT INTO agent_studio_sessions(id,owner_id,workspace_id,draft,updated_at) VALUES(?,?,?,?,?)',sid,uid,w.id,JSON.stringify(draft),now());
    return json(view(await get(s,uid,sid),model.mock),201);
   }
-  const match=path.match(/^sessions\/([^/]+)(?:\/(chat|draft|card|fitting-room\/cases|fitting-room\/run|publish|edit|connection))?$/);
+  const match=path.match(/^sessions\/([^/]+)(?:\/(chat|draft|card|adjust|preview|fitting-room\/cases|fitting-room\/run|publish|edit|connection))?$/);
   if(!match)fail(404,'STUDIO_ROUTE','定制接口不存在');
   const [,sid,action]=match,row=await get(s,uid,sid),draft=JSON.parse(row.draft);
   async function sessionView(session,agent=null){
@@ -81,16 +83,34 @@ export function agentStudio(model,models){
   if(d.revision!==undefined&&d.revision!==row.revision)changed();
   const messages=JSON.parse(row.messages);
   async function persist(next,transcript,sharing=row.sharing){
+   next=withoutBrokenWorkflow(next);
    const saved=await run(db,'UPDATE agent_studio_sessions SET draft=?,messages=?,sharing=?,revision=revision+1,tested_revision=NULL,updated_at=? WHERE id=? AND revision=? AND agent_id IS NULL',JSON.stringify(next),JSON.stringify(transcript),sharing,now(),sid,row.revision);
    if(!saved.meta.changes)changed();
    return view(await get(s,uid,sid),model.mock);
   }
+  async function changeCard(id,enabled,request){
+   const next=configureCard(draft,id,enabled);
+   const turns=cardTurns(id,enabled,request);
+   if(next===draft){
+    if(!request)return view(row,model.mock);
+    turns[1].content=enabled?'这项能力已经添加了。':'当前没有添加这项能力。';
+   }
+   const history=[...messages,...turns].slice(-40);
+   return {...await persist(next,history),assistant_message:turns[1].content};
+  }
   if(action==='chat'){
    const message=redactSecrets(text(d.message,'定制消息',10000));
+   const inputs=d.references??[];
+   if(!Array.isArray(inputs))fail(400,'STUDIO_REFERENCE','参考资料格式不正确');
+   const references=inputs.map(r=>({name:redactSecrets(text(r?.name,'资料名称',255)),excerpt:redactSecrets(text(r?.excerpt,'资料摘录',8500))}));
+   const request=[message,...references.map(r=>'参考资料（'+r.name+'，文字摘录）\n'+r.excerpt)].join('\n');
+   if(request.length>10000)fail(400,'STUDIO_REFERENCE','文字和参考资料较长，请分条发送。');
    const work=async()=>{
-    const reply=await tailor(model,draft,messages,message,req.signal);
+    const card=!references.length&&matchCardRequest(message);
+    if(card)return changeCard(card.id,card.enabled,message);
+    const reply=await tailor(model,draft,messages,request,req.signal);
     const patch=reply.patch,assistant_message=reply.assistant_message.replace(/JSON\s*Schema|JSON/gi,'工作配置').replace(/Tool\s*Calling/gi,'调用能力').replace(/Prompt/gi,'工作指令');
-    const history=[...messages,{role:'user',content:message},{role:'assistant',content:assistant_message}].slice(-40);
+    const history=[...messages,{role:'user',content:message,...(references.length?{references}:{})},{role:'assistant',content:assistant_message}].slice(-40);
     return {...await persist(applyPatch(draft,patch),history),assistant_message};
    };
    return req.headers.get('accept')?.includes('text/event-stream')?eventStream(work):json(await work());
@@ -99,10 +119,21 @@ export function agentStudio(model,models){
    const sharing=d.sharing===undefined?row.sharing:JSON.stringify(await s.validateSharing(uid,row.workspace_id,d.sharing));
    return json(await persist(applyPatch(draft,d.patch??{}),messages,sharing));
   }
-  if(action==='card'){
-   const next=configureCard(draft,d.card_id,d.enabled);
-   return json(next===draft?view(row,model.mock):await persist(next,messages));
+  if(action==='adjust'){
+   const change=adjustDraft(draft,d);
+   const independentChoice=d.kind==='link'&&d.value==='independent'&&messages.at(-1)?.workflow_choice!=='independent';
+   if(!independentChoice&&JSON.stringify(change.draft)===JSON.stringify(draft))return json(view(row,model.mock));
+   const label=d.kind==='bundle'?'添加推荐组合':d.kind==='link'?(d.value==='linked'?'把三项能力串起来':'分别使用这三项能力'):String(d.value);
+   const transcript=[...messages,{role:'user',content:label},{role:'assistant',content:change.reply,...(d.kind==='option'&&d.id!=='style'?{card_id:d.id}:{}),...(d.kind==='link'?{workflow_choice:d.value}:{})}].slice(-40);
+   return json(await persist(change.draft,transcript));
   }
+  if(action==='preview'){
+   if(!draft.skills.length)fail(409,'STUDIO_NO_SKILLS','先告诉小智要做什么，或添加一项能力。');
+   const input=redactSecrets(text(d.test_input,'试用内容',4000));
+   const event=d.scenario==='device_fault'?{type:'device_event',description:input,properties:{error_code:'E04'}}:null;
+   return json({...await runHarness(model,draft,{input,event,signal:req.signal,preview:true}),revision:row.revision});
+  }
+  if(action==='card')return json(await changeCard(d.card_id,d.enabled));
   if(action==='publish'){
    assertReady(draft);
    if(row.tested_revision!==row.revision)fail(409,'STUDIO_UNTESTED','请先测试当前版本，再发布');

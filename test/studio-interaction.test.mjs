@@ -48,6 +48,6 @@ test('创建先设置基础信息，保存成功才切换到定制能力，返�
  m.sharing.member_ids=['ada'];
  await studio.action('studio-define',{});assert.equal(m.tab,'basics');assert.equal(m.basics.name,'翻译助手');assert.ok(m.error);
  await studio.action('studio-define',{});assert.equal(m.tab,'define');assert.equal(writes[1].revision,0);
- assert.deepEqual(writes[1].sharing.member_ids,['ada']);assert.match(studio.paint(m),/id="studio-guard"/);assert.match(studio.paint(m),/id="studio-note"/);assert.doesNotMatch(studio.paint(m),/id="studio-name"/);
- m.basics={approval:'对外发送前确认'};await studio.action('studio-basics',{});assert.match(studio.paint(m),/value="翻译助手"/);assert.equal(writes.length,3);assert.deepEqual(m.draft.guardrails.L3_approval_required,['对外发送前确认']);
+ assert.deepEqual(writes[1].sharing.member_ids,['ada']);assert.doesNotMatch(studio.paint(m),/id="studio-guard"|草稿与模板|操作与审批规则/);assert.match(studio.paint(m),/id="studio-note"/);assert.doesNotMatch(studio.paint(m),/id="studio-name"/);
+ await studio.action('studio-basics',{});assert.match(studio.paint(m),/value="翻译助手"/);assert.equal(writes.length,2);
 });
