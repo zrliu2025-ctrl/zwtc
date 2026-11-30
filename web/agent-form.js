@@ -36,7 +36,10 @@ export function buildAgentManifest(draft){
   if(!identifier.test(cap.id.trim()))throw new Error('能力标识需以字母开头，最多 80 个字符');
   if(seen.has(cap.id.trim()))throw new Error('能力标识不能重复');seen.add(cap.id.trim());
   if(!['read','artifact_write','external_write'].includes(cap.effect))throw new Error('请选择正确的执行类型');
-  return {id:cap.id.trim(),name:cap.name.trim(),description:cap.description.trim(),effect:cap.effect,input_schema:fieldsSchema(cap.input,'输入'),output_schema:fieldsSchema(cap.output,'返回')};
+  const platformActions=cap.platformActions||[],dataTools=cap.dataTools||[];
+  if(dataTools.some(k=>!['conversation.read','files.search','files.read','files.create','files.publish_pdf','knowledge.index','knowledge.search','work_items.read','work_items.create'].includes(k))||cap.effect==='read'&&dataTools.some(k=>['files.create','files.publish_pdf','knowledge.index','work_items.create'].includes(k)))throw new Error('数据工具声明需要合法的工具名称与执行类型，请在 Manifest 模式核对');
+  if(platformActions.length&&(cap.effect==='read'||platformActions.some(k=>!['conversation.create','conversation.invite_agents','task.dispatch'].includes(k))))throw new Error('平台操作声明需要合法的操作名称与写入类型，请在 Manifest 模式核对');
+  return {id:cap.id.trim(),name:cap.name.trim(),description:cap.description.trim(),effect:cap.effect,...(platformActions.length?{platform_actions:[...platformActions]}:{}),...(dataTools.length?{data_tools:[...dataTools]}:{}),input_schema:fieldsSchema(cap.input,'输入'),output_schema:fieldsSchema(cap.output,'返回')};
  });
  const icons={personal:'agents',model:'spark',business:'agents',device:'printer'};
  return {schema_version:'1.0',agent_key:draft.key.trim(),name:draft.name.trim(),description:draft.description.trim(),version:draft.version.trim(),metadata:{category:draft.category,icon:icons[draft.category]||'agents',color:'#6b96d8'},capabilities};
@@ -46,7 +49,7 @@ export function buildAgentManifest(draft){
 // remain in JSON mode so publishing a version never silently drops constraints.
 export function draftFromManifest(manifest){
  try{
-  const draft={name:manifest.name,key:manifest.agent_key,description:manifest.description||'',category:manifest.metadata?.category||'business',version:manifest.version,capabilities:manifest.capabilities.map(cap=>({id:cap.id,name:cap.name,description:cap.description||'',effect:cap.effect||'read',input:[],output:[]}))};
+  const draft={name:manifest.name,key:manifest.agent_key,description:manifest.description||'',category:manifest.metadata?.category||'business',version:manifest.version,capabilities:manifest.capabilities.map(cap=>({id:cap.id,name:cap.name,description:cap.description||'',effect:cap.effect||'read',platformActions:copy(cap.platform_actions||[]),dataTools:copy(cap.data_tools||[]),input:[],output:[]}))};
   for(let i=0;i<manifest.capabilities.length;i++)for(const [side,schema]of [['input',manifest.capabilities[i].input_schema],['output',manifest.capabilities[i].output_schema]]){
    if(schema.type!=='object'||schema.additionalProperties!==false||Object.keys(schema).some(k=>!['type','properties','required','additionalProperties'].includes(k)))return null;
    for(const [key,prop]of Object.entries(schema.properties||{})){

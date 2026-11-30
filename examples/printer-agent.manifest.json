@@ -1,0 +1,13 @@
+{
+  "schema_version":"1.0",
+  "agent_key":"device.hp-office-printer",
+  "name":"惠普打印机助手",
+  "description":"办公室惠普打印机的只读设备 Agent：局域网发现、连接诊断、状态/耗材查询，以及基于真实读数的模型解读。本轮不出纸、不修改设备。",
+  "version":"1.0.0",
+  "metadata":{"category":"device","icon":"printer","color":"#638bbd"},
+  "capabilities":[
+    {"id":"printer.assist","name":"打印机智能诊断","description":"用自然语言描述连接或状态问题，读取设备事实后由配置的 Responses 模型解释。","effect":"read","input_schema":{"type":"object","properties":{"text":{"type":"string","title":"问题描述","minLength":1,"maxLength":4000}},"required":["text"],"additionalProperties":false},"output_schema":{"type":"object","properties":{"content":{"type":"string"},"summary":{"type":"string"},"device_status":{"enum":["unknown","available","busy","offline","maintenance"]},"model_used":{"type":"boolean"},"model":{"type":["string","null"]},"facts":{"type":"object"},"model_error":{"type":["object","null"]}},"required":["content","summary","device_status","model_used","model","facts","model_error"],"additionalProperties":false}},
+    {"id":"printer.status","name":"查询打印机状态与耗材","effect":"read","input_schema":{"type":"object","properties":{},"additionalProperties":false},"output_schema":{"type":"object","properties":{"content":{"type":"string"},"summary":{"type":"string"},"device_status":{"type":"string"},"facts":{"type":"object"}},"required":["content","summary","device_status","facts"]}},
+    {"id":"printer.discover","name":"发现局域网打印机","effect":"read","input_schema":{"type":"object","properties":{},"additionalProperties":false},"output_schema":{"type":"object","properties":{"content":{"type":"string"},"summary":{"type":"string"},"device_status":{"type":"string"},"facts":{"type":"object"}},"required":["content","summary","device_status","facts"]}}
+  ]
+}

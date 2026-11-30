@@ -50,6 +50,48 @@
       "when": 1794413042208,
       "tag": "0006_office_notification_backfill",
       "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "6",
+      "when": 1794466157924,
+      "tag": "0007_people_preferences",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "6",
+      "when": 1795662879219,
+      "tag": "0008_agent_collaboration",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "6",
+      "when": 1795664842264,
+      "tag": "0009_agent_data_tools",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "6",
+      "when": 1795671783675,
+      "tag": "0010_conversation_lifecycle",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "6",
+      "when": 1795675609674,
+      "tag": "0011_personal_assistant",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "6",
+      "when": 1795677075270,
+      "tag": "0012_secretary",
+      "breakpoints": true
     }
   ]
 }

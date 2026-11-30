@@ -15,11 +15,28 @@
     "agent:text": "node examples/text-agent.mjs",
     "agent:model": "node examples/model-agent.mjs",
     "test:soak": "node scripts/soak-office.mjs",
-    "backup": "node scripts/backup.mjs"
+    "backup": "node scripts/backup.mjs",
+    "voice:start": "node --env-file-if-exists=.env scripts/start-voice.mjs",
+    "test:users": "node scripts/demo-users.mjs",
+    "agent:printer": "node --env-file-if-exists=.data/printer-agent.env examples/printer-agent.mjs",
+    "printer:diagnose": "node --env-file-if-exists=.data/printer-agent.env scripts/printer-diagnostics.mjs",
+    "printer:setup": "node --env-file-if-exists=.data/printer-agent.env scripts/setup-printer-agent.mjs",
+    "printer:bind": "node --env-file-if-exists=.data/printer-agent.env scripts/bind-printer.mjs",
+    "printer:verify": "node --env-file-if-exists=.data/printer-agent.env scripts/verify-printer-agent.mjs",
+    "agent:steward": "node --env-file-if-exists=.data/steward-agent.env examples/system-steward-agent.mjs",
+    "steward:setup": "node --env-file-if-exists=.data/steward-agent.env scripts/setup-steward-agent.mjs",
+    "steward:verify": "node --env-file-if-exists=.data/steward-agent.env scripts/verify-steward-agent.mjs",
+    "steward:verify-collaboration": "node --env-file-if-exists=.data/steward-agent.env scripts/verify-steward-collaboration.mjs",
+    "agent:office": "node --env-file-if-exists=.data/office-team.env examples/office-team.mjs",
+    "agent:paper": "node --env-file-if-exists=.data/office-team.env examples/office-team.mjs --paper-reader",
+    "paper:setup": "node --env-file-if-exists=.data/office-team.env scripts/setup-office-team.mjs --paper-reader",
+    "office:setup": "node --env-file-if-exists=.data/office-team.env scripts/setup-office-team.mjs",
+    "office:verify": "node --env-file-if-exists=.data/office-team.env scripts/verify-office-team.mjs"
   },
   "dependencies": {
     "@cfworker/json-schema": "4.1.6",
-    "jose": "6.2.17"
+    "jose": "6.2.17",
+    "pdfjs-dist": "5.6.205"
   },
   "devDependencies": {
     "drizzle-kit": "0.31.11",

@@ -1,0 +1,2 @@
+// Internal identifiers only. Keep resource visibility identical across inbox and dashboard.
+export const assetScopeSql=(alias,kind)=>`(${alias}.owner_id=? OR ${alias}.scope='team' OR (${alias}.scope='groups' AND EXISTS(SELECT 1 FROM office_grants og JOIN conversation_members cm ON cm.conversation_id=og.conversation_id WHERE og.kind='${kind}' AND og.entity_id=${alias}.id AND cm.principal_id=?)))`;
