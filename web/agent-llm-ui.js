@@ -90,9 +90,10 @@ export function managedSetup({esc,btn,icon,shell,sharingFields,api,render,openMo
     }catch(e){if(m.requestId!==seq||ui.modal!==m)return true;if(list)m.listNote=e.message;else m.probe={ok:false,error_message:e.message};}
     finally{if(m.requestId===seq)m.probing='';}
    }else if(name==='llm-save'){
+    if(!m.publishAgentId&&m.scope==='members'&&!m.member_ids?.length)throw Error('请选择至少一位频道成员');
     if(!m.publishAgentId&&m.scope==='groups'&&!m.groups?.length)throw Error('请选择至少一个群聊');
     m.busy=true;render();const payload=buildManagedLlmPayload(d);payload.llm_config=await sealCredentials(payload.llm_config,api);
-    const editing=!!m.publishAgentId,result=await api(editing?'/api/agents/'+m.publishAgentId+'/model-config':'/api/agents',{method:'POST',body:{...payload,workspace_id:S.workspace.id,scope:m.scope,groups:m.scope==='groups'?m.groups:[],updated_at:d.updated_at}});
+    const editing=!!m.publishAgentId,result=await api(editing?'/api/agents/'+m.publishAgentId+'/model-config':'/api/agents',{method:'POST',body:{...payload,workspace_id:S.workspace.id,scope:m.scope,groups:m.scope==='groups'?m.groups:[],member_ids:m.scope==='members'?m.member_ids:[],updated_at:d.updated_at}});
     d.api_key='';d.headers=[];await refresh();openModal(editing?'agent':'llm-success',{agentId:editing?m.publishAgentId:result.agent_id});
    }
   }catch(e){m.error=e.message;}finally{if(name==='llm-next'||name==='llm-save')m.busy=false;if(ui.modal===m)render();}

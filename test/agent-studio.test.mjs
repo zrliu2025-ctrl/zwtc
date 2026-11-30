@@ -200,3 +200,49 @@ test('能力卡写入执行规则，移除卡片按来源撤销授权，定制�
  const done=await api(p+'/publish',{}),id=await ticket(api,cid,done.agent_id,'明天下午三点开会，可以吗？');
  assert.match((await waitTask(api,id,['completed'])).output.message,/Can we meet/);
 });
+
+test('指定成员范围随草稿保存、发布及换人，只给授权的频道成员调用',async t=>{
+ const {api,req,account,create,wid,cid}=await fixture(t);
+ const invite=await api('/api/invitations',{workspace_id:wid,max_uses:2});
+ const ada=await account('ada'),ben=await account('ben'),visitor=await account('visitor');
+ for(const cookie of [ada,ben])await api('/api/workspaces/join',{code:invite.code},cookie);
+ const userId=async cookie=>(await api('/api/bootstrap',undefined,cookie)).user.id;
+ const adaId=await userId(ada),benId=await userId(ben),outsideId=await userId(visitor);
+ const seed=await create(),sid=seed.draft.id,p=root+'/'+sid;
+ const grant=id=>({scope:'members',member_ids:[id]});
+ for(const ids of [[],[outsideId],[adaId,outsideId],[await userId(undefined)]]){
+  assert.equal((await req(p+'/draft',{sharing:{scope:'members',member_ids:ids}})).code,400);
+ }
+ await api(p+'/draft',{patch:{name:'翻译伙伴'},sharing:grant(adaId)});
+ await api(p+'/card',{card_id:'translate',enabled:true});
+ assert.deepEqual((await api(p)).sharing,{...grant(adaId),groups:[]});
+ const sample='明天下午三点开会，可以吗？';
+ const run=path=>api(path+'/fitting-room/run',{test_input:sample});
+ await run(p);const released=await api(p+'/publish',{share_as_template:true});
+ assert.equal(released.scope,'members');
+ const sharingPath='/api/agents/'+sid+'/sharing';
+ assert.deepEqual((await api(sharingPath)).member_ids,[adaId]);
+ const visible=async cookie=>(await api('/api/bootstrap?workspace_id='+wid,undefined,cookie)).agents.some(a=>a.id===sid);
+ assert.ok(await visible(ada));assert.ok(!await visible(ben));
+ const template=(await api('/api/agent-studio/templates?workspace_id='+wid,undefined,ben)).templates[0];
+ assert.ok(template);assert.ok(!JSON.stringify(template).includes(adaId));
+ const dm=await api('/api/conversations',{workspace_id:wid,kind:'direct',name:'翻译伙伴',members:[sid]},ada);
+ assert.equal((await req('/api/conversations',{workspace_id:wid,kind:'direct',name:'翻译伙伴',members:[sid]},ben)).code,404);
+ const call=async(cookie,chatId)=>req('/api/conversations/'+chatId+'/messages',{client_id:crypto.randomUUID(),text:sample,calls:[{agent_id:sid,input:{text:sample}}]},cookie);
+ await api('/api/conversations/'+cid+'/members',{members:[sid]},ada);
+ for(const chatId of [cid,dm.id]){
+  const result=await call(ada,chatId);assert.equal(result.code,201);
+  const details=await waitTask((path)=>api(path,undefined,ada),result.data.task_ids[0],['completed','failed']);
+  assert.equal(details.output.message,'Can we meet tomorrow at 3 p.m.?');
+ }
+ assert.equal((await call(ben,cid)).code,404);
+ assert.equal((await req(sharingPath,{scope:'team'},ada)).code,403);
+ const editing=await api(p+'/edit',{}),edit=root+'/'+editing.draft.id;
+ assert.deepEqual(editing.sharing.member_ids,[adaId]);
+ await api(edit+'/draft',{sharing:grant(benId)});assert.ok(await visible(ada));assert.ok(!await visible(ben));
+ await run(edit);await api(edit+'/publish',{});
+ assert.ok(!await visible(ada));assert.ok(await visible(ben));assert.equal((await call(ada,dm.id)).code,404);
+ assert.equal((await call(ben,cid)).code,201);
+ await api(sharingPath,{scope:'private'});assert.ok(!await visible(ben));
+ await api(sharingPath,{scope:'team'});assert.ok(await visible(ben));assert.ok(await visible(ada));
+});

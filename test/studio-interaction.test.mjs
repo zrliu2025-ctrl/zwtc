@@ -33,7 +33,7 @@ test('创建先设置基础信息，保存成功才切换到定制能力，返�
   api:async(path,opts)=>{
    if(path.endsWith('/draft')){
     writes.push(opts.body);if(failOnce){failOnce=false;throw Error('暂时无法保存');}
-    return {...state,draft:{...draft,...opts.body.patch},revision:1};
+    return {...state,draft:{...ui.modal.draft,...opts.body.patch},revision:writes.length-1,...(opts.body.sharing?{sharing:opts.body.sharing}:{})};
    }
    if(path.includes('?'))return {sessions:[],templates:[]};
    return state;
@@ -41,9 +41,13 @@ test('创建先设置基础信息，保存成功才切换到定制能力，返�
  });
  await studio.open();const m=ui.modal;
  assert.equal(m.tab,'basics');assert.match(studio.paint(m),/id="studio-name"/);assert.doesNotMatch(studio.paint(m),/id="studio-note"/);
- m.basics={name:'翻译助手',category:'professional',approval:'对外发送前确认'};
+ assert.match(studio.paint(m),/谁可以使用/);assert.doesNotMatch(studio.paint(m),/id="studio-guard"/);
+ m.basics={name:'翻译助手',category:'professional'};
+ m.sharing={scope:'members',groups:[],member_ids:[]};m.sharingDirty=true;
+ await studio.action('studio-define',{});assert.equal(m.tab,'basics');assert.match(m.error,/请选择至少一位/);assert.equal(writes.length,0);
+ m.sharing.member_ids=['ada'];
  await studio.action('studio-define',{});assert.equal(m.tab,'basics');assert.equal(m.basics.name,'翻译助手');assert.ok(m.error);
  await studio.action('studio-define',{});assert.equal(m.tab,'define');assert.equal(writes[1].revision,0);
- assert.deepEqual(m.draft.guardrails.L3_approval_required,['对外发送前确认']);assert.match(studio.paint(m),/id="studio-note"/);assert.doesNotMatch(studio.paint(m),/id="studio-name"/);
- await studio.action('studio-basics',{});assert.match(studio.paint(m),/value="翻译助手"/);assert.equal(writes.length,2);
+ assert.deepEqual(writes[1].sharing.member_ids,['ada']);assert.match(studio.paint(m),/id="studio-guard"/);assert.match(studio.paint(m),/id="studio-note"/);assert.doesNotMatch(studio.paint(m),/id="studio-name"/);
+ m.basics={approval:'对外发送前确认'};await studio.action('studio-basics',{});assert.match(studio.paint(m),/value="翻译助手"/);assert.equal(writes.length,3);assert.deepEqual(m.draft.guardrails.L3_approval_required,['对外发送前确认']);
 });

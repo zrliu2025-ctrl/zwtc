@@ -11,7 +11,7 @@ const base='/api/agent-studio/';
 function changed(){fail(409,'STUDIO_CHANGED','草稿已有新版本，请重新打开后继续。');}
 function view(row,mock){
  const draft=JSON.parse(row.draft);
- return {draft,cards:capabilityCards,tool_labels:tools,editing_agent_id:row.editing_agent_id,revision:row.revision,tested_revision:row.tested_revision,messages:JSON.parse(row.messages),mock_mode:mock,...readiness(draft)};
+ return {draft,...(row.sharing?{sharing:JSON.parse(row.sharing)}:{}),cards:capabilityCards,tool_labels:tools,editing_agent_id:row.editing_agent_id,revision:row.revision,tested_revision:row.tested_revision,messages:JSON.parse(row.messages),mock_mode:mock,...readiness(draft)};
 }
 function eventStream(work){
  const enc=new TextEncoder();
@@ -54,17 +54,25 @@ export function agentStudio(model,models){
   const match=path.match(/^sessions\/([^/]+)(?:\/(chat|draft|card|fitting-room\/cases|fitting-room\/run|publish|edit|connection))?$/);
   if(!match)fail(404,'STUDIO_ROUTE','定制接口不存在');
   const [,sid,action]=match,row=await get(s,uid,sid),draft=JSON.parse(row.draft);
-  if(!action&&req.method==='GET')return json(view(row,model.mock));
+  async function sessionView(session,agent=null){
+   const result=view(session,model.mock);
+   if(!result.sharing&&session.editing_agent_id){
+    agent??=await one(db,'SELECT id,scope FROM agents WHERE id=?',session.editing_agent_id);
+    result.sharing=await s.getSharing(agent);
+   }
+   return result;
+  }
+  if(!action&&req.method==='GET')return json(await sessionView(row));
   if(action==='connection'&&row.agent_id)return connection(s,uid,row,req);
   if(req.method!=='POST')fail(405,'METHOD','请使用 POST');
   const d=await body(req);
   if(action==='edit'&&row.agent_id){
-   const agent=await one(db,'SELECT version,scope FROM agents WHERE id=?',row.agent_id);
+   const agent=await one(db,'SELECT id,version,scope FROM agents WHERE id=?',row.agent_id);
    const editId=sid+'_edit_'+agent.version.replaceAll('.','_');
    const copy={...draft,id:editId,status:'draft'};
    if(copy.device_profile)copy.device_profile={...copy.device_profile,mode:'virtual'};
    await run(db,"INSERT OR IGNORE INTO agent_studio_sessions(id,owner_id,workspace_id,draft,messages,editing_agent_id,base_version,updated_at) VALUES(?,?,?,?,?,?,?,?)",editId,uid,row.workspace_id,JSON.stringify(copy),row.messages,sid,agent.version,now());
-   return json({...view(await get(s,uid,editId),model.mock),scope:agent.scope,shared:!!row.template});
+   return json({...await sessionView(await get(s,uid,editId),agent),scope:agent.scope,shared:!!row.template});
   }
   if(row.agent_id||draft.status==='published'){
    if(action==='publish'){const aid=row.agent_id||row.editing_agent_id;return json({agent_id:aid,shared:!!(await get(s,uid,aid)).template,scope:(await one(db,'SELECT scope FROM agents WHERE id=?',aid)).scope});}
@@ -72,8 +80,8 @@ export function agentStudio(model,models){
   }
   if(d.revision!==undefined&&d.revision!==row.revision)changed();
   const messages=JSON.parse(row.messages);
-  async function persist(next,transcript){
-   const saved=await run(db,'UPDATE agent_studio_sessions SET draft=?,messages=?,revision=revision+1,tested_revision=NULL,updated_at=? WHERE id=? AND revision=? AND agent_id IS NULL',JSON.stringify(next),JSON.stringify(transcript),now(),sid,row.revision);
+  async function persist(next,transcript,sharing=row.sharing){
+   const saved=await run(db,'UPDATE agent_studio_sessions SET draft=?,messages=?,sharing=?,revision=revision+1,tested_revision=NULL,updated_at=? WHERE id=? AND revision=? AND agent_id IS NULL',JSON.stringify(next),JSON.stringify(transcript),sharing,now(),sid,row.revision);
    if(!saved.meta.changes)changed();
    return view(await get(s,uid,sid),model.mock);
   }
@@ -87,7 +95,10 @@ export function agentStudio(model,models){
    };
    return req.headers.get('accept')?.includes('text/event-stream')?eventStream(work):json(await work());
   }
-  if(action==='draft')return json(await persist(applyPatch(draft,d.patch),messages));
+  if(action==='draft'){
+   const sharing=d.sharing===undefined?row.sharing:JSON.stringify(await s.validateSharing(uid,row.workspace_id,d.sharing));
+   return json(await persist(applyPatch(draft,d.patch??{}),messages,sharing));
+  }
   if(action==='card'){
    const next=configureCard(draft,d.card_id,d.enabled);
    return json(next===draft?view(row,model.mock):await persist(next,messages));
@@ -97,10 +108,10 @@ export function agentStudio(model,models){
    if(row.tested_revision!==row.revision)fail(409,'STUDIO_UNTESTED','请先测试当前版本，再发布');
    const shared=d.share_as_template===true;
    if(row.editing_agent_id)return publishEdit(s,row,draft,d,shared);
-   const scope=d.scope??'private';if(!['private','team'].includes(scope))fail(400,'STUDIO_SCOPE','请选择仅自己或当前频道');
+   const sharing=d.scope!==undefined?d:row.sharing?JSON.parse(row.sharing):{scope:'private'};
    const published={...draft,status:'published',is_shared_template:shared};
    // Register, install, freeze the tested revision and expose its public projection atomically.
-   try{await s.registerAgent(uid,row.workspace_id,manifest(draft),{runtime:'studio',scope,fixedId:sid,configStatement:aid=>statement(db,
+   try{await s.registerAgent(uid,row.workspace_id,manifest(draft),{runtime:'studio',scope:sharing.scope,member_ids:sharing.member_ids,groups:sharing.groups,fixedId:sid,configStatement:aid=>statement(db,
     'UPDATE agent_studio_sessions SET agent_id=?,template=?,draft=CASE WHEN revision=? AND tested_revision=revision AND agent_id IS NULL THEN ? ELSE NULL END,updated_at=? WHERE id=?',
     [aid,shared?JSON.stringify(sharedTemplate(draft)):null,row.revision,JSON.stringify(published),now(),sid])});}
    catch(e){if(e.message?.includes('NOT NULL constraint failed: agent_studio_sessions.draft'))changed();const current=await get(s,uid,sid);if(!current.agent_id)throw e;}
@@ -123,8 +134,8 @@ export function agentStudio(model,models){
   if(!agent||agent.version!==row.base_version)changed();
   const current=await get(s,row.owner_id,aid),parts=agent.version.split('.');
   parts[2]=String(Number(parts[2])+1);const version=parts.join('.');
-  const scope=data.scope??agent.scope;
-  if(scope!==agent.scope&&!['private','team'].includes(scope))fail(400,'STUDIO_SCOPE','请选择有效的共享范围');
+  const requested=data.scope!==undefined?data:row.sharing?JSON.parse(row.sharing):null;
+  const sharing=requested?await s.validateSharing(row.owner_id,row.workspace_id,requested):null;
   const previous=JSON.parse(current.draft),published={...draft,id:aid,status:'published',is_shared_template:shared};
   const deviceId=published.category==='device'?current.device_id:null;
   if(deviceId&&published.device_profile)published.device_profile={...published.device_profile,mode:'real'};
@@ -136,13 +147,13 @@ export function agentStudio(model,models){
    statement(db,"UPDATE agent_studio_sessions SET draft=CASE WHEN revision=? AND tested_revision=revision AND json_extract(draft,'$.status')='draft' AND EXISTS(SELECT 1 FROM agents WHERE id=? AND version=?) THEN ? ELSE NULL END,revision=revision+1,updated_at=? WHERE id=?",[row.revision,aid,row.base_version,JSON.stringify({...published,id:row.id}),stamp,row.id]),
    statement(db,'INSERT OR IGNORE INTO studio_versions(agent_id,version,blueprint) VALUES(?,?,?)',[aid,agent.version,JSON.stringify(previous)]),
    statement(db,'INSERT INTO agent_versions(agent_id,version,manifest,created_at) VALUES(?,?,?,?)',[aid,version,JSON.stringify(spec),stamp]),
-   statement(db,'UPDATE agents SET version=?,name=?,description=?,metadata=?,scope=? WHERE id=?',[version,published.name,published.summary,JSON.stringify(spec.metadata),scope,aid]),
+   statement(db,'UPDATE agents SET version=?,name=?,description=?,metadata=?,scope=COALESCE(?,scope) WHERE id=?',[version,published.name,published.summary,JSON.stringify(spec.metadata),sharing?.scope??null,aid]),
    statement(db,'UPDATE principals SET name=? WHERE id=?',[published.name,aid]),
    statement(db,'UPDATE agent_studio_sessions SET draft=?,messages=?,revision=revision+1,tested_revision=revision+1,template=?,device_id=?,updated_at=? WHERE agent_id=?',[JSON.stringify(published),row.messages,shared?JSON.stringify(sharedTemplate(published)):null,deviceId,stamp,aid]),
-   ...(scope!==agent.scope?[statement(db,'DELETE FROM agent_grants WHERE agent_id=?',[aid])]:[]),
+   ...(sharing?s.grantStatements(aid,sharing,true):[]),
    changeStatement(db,{workspaceId:row.workspace_id,type:'agent.updated',entityId:aid})
   ]);}catch(e){if(/constraint/i.test(e.message))changed();throw e;}
-  return json({agent_id:aid,shared,scope,version});
+  return json({agent_id:aid,shared,scope:(await one(db,'SELECT scope FROM agents WHERE id=?',aid)).scope,version});
  }
  async function deviceChoices(s,uid,wid){
   return rows(s.db,`SELECT DISTINCT a.id,a.name FROM office_resources r JOIN agents a ON a.id=r.agent_id AND a.workspace_id=r.workspace_id WHERE r.workspace_id=? AND a.enabled=1 AND ${assetScopeSql('r','resource')} ORDER BY a.name`,wid,uid,uid);

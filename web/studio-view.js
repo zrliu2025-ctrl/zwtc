@@ -1,3 +1,4 @@
+import {audienceLabel,memberPicker} from './agent-audience.js';
 import {formatMessageText} from './chat-presentation.js';
 
 const categories={professional:'专业助手',admin:'行政助手',personal:'个人助手',device:'设备助手'};
@@ -10,16 +11,22 @@ export function studioView({esc,btn,icon,shell}){
  const off=m=>m.busy?'disabled':'';
  const rich=text=>formatMessageText(text,{escape:esc});
  const cleanHistory=text=>text.replace(/裁缝工坊|裁缝工厂/g,'Agent 定制').replace(/裁缝小智/g,'小智').replace(/试衣间/g,'测试区').replace(/穿同款/g,'使用模板').replace(/改衣服/g,'编辑配置');
- function basics(m){
+ function basics(m,state){
   const d=m.draft,b=m.basics||{};
   return `<section class="studio-sheet studio-basics" aria-label="Agent 基础信息"><fieldset ${off(m)}><legend>身份信息</legend>
    <label>Agent 名称<input data-basic="name" id="studio-name" maxlength="32" placeholder="例如：实验室翻译助手" value="${esc(b.name??d.name)}"></label>
    <label>类型<select data-basic="category" id="studio-category"><option value="" ${(b.category??d.category)?'disabled':''}>由小智协助选择</option>${Object.entries(categories).map(([k,v])=>`<option value="${k}" ${(b.category??d.category)===k?'selected':''}>${v}</option>`).join('')}</select></label>
-  </fieldset><fieldset class="studio-permissions" ${off(m)}><legend>执行权限</legend>
+  </fieldset><fieldset class="studio-audience" ${off(m)}><legend>谁可以使用</legend>
+   ${[['private','lock','个人使用'],['team','globe','当前频道的所有成员'],['members','group','仅共享给选中的成员'],...(m.sharing.scope==='groups'?[['groups','group','已授权的群聊']]:[])].map(([scope,art,description])=>`<label class="studio-audience-option"><input type="radio" id="studio-scope-${scope}" name="studio-scope" data-studio-scope="true" value="${scope}" ${m.sharing.scope===scope?'checked':''}><span>${icon(art)}<strong>${audienceLabel(scope)}</strong><small>${description}</small></span></label>`).join('')}
+  </fieldset>${m.sharing.scope==='members'?memberPicker(state,m.sharing.member_ids,esc,m.busy):''}</section>`;
+ }
+ function actionRules(m){
+  const d=m.draft,b=m.basics||{};
+  return `<details class="studio-action-rules" id="studio-action-rules"><summary>操作与审批规则</summary><fieldset ${off(m)}>
    <label>可自主执行<textarea id="studio-auto" data-basic="auto" placeholder="例如：翻译邮件、整理摘要">${esc(b.auto??d.guardrails.L1_auto.join('\n'))}</textarea></label>
    <label>执行后提醒<textarea id="studio-notify" data-basic="notify" placeholder="例如：整理完会议纪要后提醒我">${esc(b.notify??d.guardrails.L2_notify.join('\n'))}</textarea></label>
    <label>需要我确认<textarea id="studio-guard" data-basic="approval" placeholder="例如：对外发送资料前先问我">${esc(b.approval??d.guardrails.L3_approval_required.join('\n'))}</textarea></label>
-  </fieldset></section>`;
+  </fieldset></details>`;
  }
  function chat(m){
   const turns=m.messages.map(msg=>`<div class="studio-line ${msg.role==='user'?'mine':''}"><small>${msg.role==='user'?'我':'小智'}</small><div class="message-content">${msg.role==='user'?esc(msg.content):rich(cleanHistory(msg.content))}</div></div>`).join('');
@@ -27,7 +34,7 @@ export function studioView({esc,btn,icon,shell}){
   <div class="studio-transcript" id="studio-transcript" role="log" aria-label="定制对话">
   ${turns||`<div class="studio-greeting"><img src="/brand/zhiwu-assistant.png" alt=""><div><h3>想让 Agent 帮你做什么？</h3><p>告诉小智一个日常场景，或从能力库选一项开始。</p></div></div><div class="studio-suggestions">${(m.draft.skills.length?['调整回答的语气和格式','设置需要先确认的操作']:['整理每周例会的决议和待办','把英文邮件翻译成中文']).map(example=>`<button class="studio-suggestion" data-action="studio-example" data-text="${esc(example)}">${esc(example)} ${icon('right')}</button>`).join('')}</div>`}
   ${m.pendingMessage?`<div class="studio-line mine"><small>我</small><div>${esc(m.pendingMessage)}</div></div><div class="studio-thinking" role="status"><i></i>小智正在整理能力与规则…</div>`:''}</div>
-  <div class="studio-compose">${m.refineCase?`<button class="studio-reference" data-action="studio-unquote" title="移除引用">${esc(m.refineCase)} ×</button>`:''}<textarea id="studio-note" aria-label="和小智定制能力" data-studio="note" maxlength="10000" ${off(m)} placeholder="描述用途、工作方式或想调整的规则…">${esc(m.note||'')}</textarea><div><label class="studio-file">${icon('clip')} 添加参考资料<input id="studio-file" type="file" accept=".txt,.md,.pdf" aria-label="导入 TXT、MD 或 PDF" ${off(m)}></label>${button(icon('send')+'发送','send',off(m),true)}</div></div></div>`;
+  <div class="studio-compose">${m.refineCase?`<button class="studio-reference" data-action="studio-unquote" title="移除引用">${esc(m.refineCase)} ×</button>`:''}<textarea id="studio-note" aria-label="和小智定制能力" data-studio="note" maxlength="10000" ${off(m)} placeholder="描述用途、工作方式或想调整的规则…">${esc(m.note||'')}</textarea><div><label class="studio-file">${icon('clip')} 添加参考资料<input id="studio-file" type="file" accept=".txt,.md,.pdf" aria-label="导入 TXT、MD 或 PDF" ${off(m)}></label>${button(icon('send')+'发送','send',off(m),true)}</div></div>${actionRules(m)}</div>`;
  }
  function library(m){
   return `<aside class="studio-catalog" aria-label="能力卡片库"><header><h3>能力卡片库 <small>${m.draft.skills.filter(s=>m.cards.some(c=>s.id==='catalog.'+c.id)).length} 已选</small></h3><p>选择卡片，将工作步骤和所需工具加入 Agent。</p></header><div class="studio-card-list">${m.cards.map(c=>{
@@ -35,13 +42,13 @@ export function studioView({esc,btn,icon,shell}){
    return `<button type="button" data-action="studio-card" data-id="${esc(c.id)}" class="studio-ability" aria-pressed="${selected}" ${off(m)}>${picture(c.icon)}<span><strong>${esc(c.name)}</strong><small>${esc(c.description)}</small></span><i aria-hidden="true">${icon(selected?'check':'plus')}</i></button>`;
   }).join('')}</div></aside>`;
  }
- function identity(m){
+ function identity(m,state){
   const d=m.draft,rules={L1_auto:'可自主执行',L2_notify:'执行后提醒',L3_approval_required:'需要先确认'};
   const config=Object.fromEntries(Object.entries(d).filter(([k,v])=>!['id','status','is_shared_template','catalog_grants'].includes(k)&&v!==''&&v!==null));
   const tones=['简洁','严谨','耐心','正式','友好'].filter(v=>d.persona_prompt.includes(v)).slice(0,3);
   return `<div class="studio-sheet"><div class="studio-id-head">${picture(art[d.category]||'agent-assistant')}<div><small>Agent 身份卡</small><h3>${esc(d.name||'待命名 Agent')}</h3><span>${esc([categories[d.category],...tones].filter(Boolean).join(' · '))}</span></div></div><p class="studio-summary">${esc(d.summary||'在定制对话中描述 Agent 的职责。')}</p>
   <div class="studio-facts"><section><h4>工作能力</h4>${d.skills.map(s=>`<details><summary>${esc(s.name)}</summary><p>${esc(s.description)}</p><p>${esc(s.sop_markdown)}</p></details>`).join('')||'<p>待添加能力</p>'}<h4>可调用工具</h4><p>${esc(d.allowed_tools.map(t=>m.tool_labels[t]||t).join('、')||'待选择')}</p><h4>触发时机</h4>${d.triggers.map(t=>`<p>${esc(t.condition)} · ${esc(t.wake_prompt)}</p>`).join('')||'<p>待确认</p>'}</section>
-  <section><h4>执行权限</h4>${Object.entries(rules).filter(([k])=>d.guardrails[k].length).map(([k,v])=>`<div class="studio-rule"><b class="${k}">${v}</b><p>${esc(joinRules(d.guardrails[k]))}</p></div>`).join('')||'<p>待确认</p>'}<h4>使用范围</h4><label class="studio-check"><input type="checkbox" data-studio="team" ${m.team?'checked':''}>当前频道可用</label>${m.originalScope==='groups'&&!m.team?'<small>当前为指定群聊可用</small>':''}<label class="studio-check"><input type="checkbox" data-studio="share" ${m.share?'checked':''}>脱敏共享到频道模板库</label></section></div>
+  <section><h4>操作与审批规则</h4>${Object.entries(rules).filter(([k])=>d.guardrails[k].length).map(([k,v])=>`<div class="studio-rule"><b class="${k}">${v}</b><p>${esc(joinRules(d.guardrails[k]))}</p></div>`).join('')||'<p>待确认</p>'}<h4>谁可以使用</h4><p>${esc(audienceLabel(m.sharing.scope))}${m.sharing.scope==='members'?' · '+esc(m.sharing.member_ids.map(id=>state.users.find(u=>u.id===id)?.name||'频道成员').join('、')):''}</p><label class="studio-check"><input type="checkbox" data-studio="share" ${m.share?'checked':''}>脱敏共享到频道模板库</label></section></div>
   <details id="studio-advanced" class="studio-advanced"><summary>高级配置</summary><textarea id="studio-config" data-studio="advanced" aria-label="底层工作规则">${esc(m.advanced??JSON.stringify(config,null,2))}</textarea>${button('保存配置','patch',off(m))}</details></div>`;
  }
  function testing(m){
@@ -50,8 +57,8 @@ export function studioView({esc,btn,icon,shell}){
   <label for="studio-test">自定义测试</label><div class="studio-test-input"><textarea id="studio-test" data-studio="test" maxlength="4000" placeholder="输入一条请求或待处理的原文…">${esc(m.test||'')}</textarea>${button('运行测试','run',off(m))}</div>
   ${r?`<section class="studio-result" aria-live="polite"><h4>${r.status==='approval_required'?'需要人工审批':r.status==='denied'?'已拦截越权操作':'本次回复'}</h4><div class="message-content">${rich(r.reply)}</div>${r.status==='approval_required'?button('查看模拟审批','review'):''}<details id="studio-trace"><summary>执行轨迹</summary><p>加载能力 · ${r.loaded_skills.map(esc).join('、')||'无'}</p>${r.triggered_condition?`<p>触发条件 · ${esc(r.triggered_condition)}</p>`:''}${r.tool_calls.map(a=>`<p>${esc(a.tool)} · ${esc(({held:'已拦截',simulated:'模拟执行',denied:'未授权'})[a.status]||a.status)}</p>`).join('')}${r.triggered_guardrail?`<p>权限 · ${esc(r.triggered_guardrail.rule)}</p>`:''}${Object.keys(r.simulated_device_state||{}).length?`<pre>${esc(JSON.stringify(r.simulated_device_state,null,2))}</pre>`:''}</details>${button('引用这次测试，和小智调整','refine')}</section>`:''}</div>`;
  }
- function paint(m,serviceEnabled){
-  if(m.published)return shell('Agent 已发布',`<div class="studio-success">${picture(art[m.draft.category]||'agent-model')}<h3>${esc(m.draft.name)}</h3><p>${m.team?'频道成员可以在频道目录找到它。':m.originalScope==='groups'?'指定群聊可用。':'当前仅自己可用。'}${m.shared?' 脱敏模板已加入频道模板库。':''}</p></div>`,button('高级连接器','connections',`data-id="${esc(m.publishedId)}"`)+btn('加入群聊','join-agent',`data-id="${esc(m.publishedId)}"`)+btn('开始对话','dm-agent',`data-id="${esc(m.publishedId)}"`,true));
+ function paint(m,serviceEnabled,state={}){
+  if(m.published)return shell('Agent 已发布',`<div class="studio-success">${picture(art[m.draft.category]||'agent-model')}<h3>${esc(m.draft.name)}</h3><p>使用范围：${audienceLabel(m.sharing.scope)}。${m.shared?' 脱敏模板已加入频道模板库。':''}</p></div>`,button('高级连接器','connections',`data-id="${esc(m.publishedId)}"`)+btn('加入群聊','join-agent',`data-id="${esc(m.publishedId)}"`)+btn('开始对话','dm-agent',`data-id="${esc(m.publishedId)}"`,true));
   const title=m.editing_agent_id?'编辑 Agent':'创建 Agent';
   if(!m.draft)return shell(title,`<p role="status">${esc(m.error||'正在打开草稿…')}</p>`,m.error?btn('重试','connect-agent'):'');
   const ready=m.readiness_score===100,tested=m.tested_revision===m.revision,step=m.tab||'basics';
@@ -60,10 +67,10 @@ export function studioView({esc,btn,icon,shell}){
   const libraryMenu=`<details id="studio-library"><summary>草稿与模板</summary><div>${button('新建草稿','new')}${m.sessions.filter(s=>s.id!==m.draft.id).map(s=>button(esc(s.name||'未命名草稿'),'resume',`data-id="${esc(s.id)}"`)).join('')}${m.templates.map(s=>button('使用模板 · '+esc(s.name),'clone',`data-id="${esc(s.id)}"`)).join('')}</div></details>`;
   const steps=`<div class="studio-stepbar"><nav aria-label="创建步骤">${stageNav}</nav>${libraryMenu}</div>`;
   const mobile=`<div class="studio-mobile-tabs">${['chat','cards'].map((p,i)=>button(i?'能力卡片库':'与小智对话','pane',`data-pane="${p}" aria-pressed="${(m.pane||'chat')===p}"`)).join('')}</div>`;
-  const body=steps+(step==='basics'?basics(m):step==='define'?mobile+`<div class="studio-grid" data-pane="${m.pane||'chat'}">${chat(m)}${library(m)}</div>`:step==='identity'?identity(m):testing(m))+
+  const body=steps+(step==='basics'?basics(m,state):step==='define'?mobile+`<div class="studio-grid" data-pane="${m.pane||'chat'}">${chat(m)}${library(m)}</div>`:step==='identity'?identity(m,state):testing(m))+
    (m.approval?`<div class="studio-approval" role="alertdialog" aria-label="模拟审批"><strong>模拟审批</strong><p>${esc(m.result.triggered_guardrail.rule)}</p>${button('模拟拒绝','dismiss-review')}${button('模拟同意','accept-review')}</div>`:'')+
    (m.error?`<p role="alert" class="studio-error">${esc(m.error)}</p>`:'');
-  const status=m.busy?m.progress||'正在保存…':step==='fit'?tested?'当前版本已测试，可发布':'完成一次测试后即可发布':step==='identity'&&!ready?m.missing_hints[0]:(m.basics?'基础信息待保存':'草稿已保存');
+  const status=m.busy?m.progress||'正在保存…':step==='fit'?tested?'当前版本已测试，可发布':'完成一次测试后即可发布':step==='identity'&&!ready?m.missing_hints[0]:(m.basics||m.sharingDirty?'草稿待保存':'草稿已保存');
   const controls=step==='basics'?button('保存草稿','save-basics',off(m))+button('下一步：定制能力 '+icon('right'),'define',off(m),true):step==='define'?button('返回基础信息','basics',off(m))+button('查看身份卡 '+icon('right'),'identity',off(m),true):step==='identity'?button('返回定制','define',off(m))+button('开始测试 '+icon('right'),'fit',off(m)||(!ready?'disabled':''),true):button('返回身份卡','identity',off(m))+button('发布 Agent','publish',off(m)||(!tested?'disabled':''),true);
   const service=serviceEnabled?btn(icon('link')+'接入已有服务','service-open'):'';
   return shell(title,body,`<span class="studio-status" role="status">${m.mock_mode?'离线演练 · ':''}${esc(status)}</span>${controls}`,true,'studio-modal',service);

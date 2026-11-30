@@ -1,3 +1,4 @@
+import {memberGrantSql} from './agent-sharing.mjs';
 import {body,fail,id,json,now,one,parse,rows,statement,text} from './util.mjs';
 import {assetScopeSql} from './access-scope.mjs';
 import {dashboardSnapshot} from './dashboard.mjs';
@@ -34,7 +35,7 @@ export function createSecretary(db,services){
  async function candidates(uid,wid){
   await services.member(wid,uid);
   return rows(db,`SELECT p.id,p.name,'成员' kind,COALESCE(NULLIF(u.department,''),NULLIF(u.job_title,''),'') detail FROM workspace_members wm JOIN principals p ON p.id=wm.user_id LEFT JOIN user_profiles u ON u.user_id=p.id WHERE wm.workspace_id=? AND p.id!=?
-   UNION ALL SELECT a.id,a.name,'Agent',a.description FROM agents a WHERE a.workspace_id=? AND a.enabled=1 AND (a.scope='team' OR a.owner_id=?) AND COALESCE(a.handler_key,'')!='personal-companion' ORDER BY name`,wid,uid,wid,uid);
+   UNION ALL SELECT a.id,a.name,'Agent',a.description FROM agents a WHERE a.workspace_id=? AND a.enabled=1 AND (a.scope='team' OR a.owner_id=? OR ${memberGrantSql('a')}) AND COALESCE(a.handler_key,'')!='personal-companion' ORDER BY name`,wid,uid,wid,uid,uid);
  }
  async function fileFacts(uid,fid,readPdf){
   const f=await services.office.asset('file',fid,uid),v=await one(db,'SELECT mime,size,storage_key FROM office_file_versions WHERE file_id=? AND version=?',fid,f.current_version);

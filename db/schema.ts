@@ -6,6 +6,10 @@ export const conversations=sqliteTable('conversations',{id:text('id').primaryKey
 export const conversationMembers=sqliteTable('conversation_members',{conversationId:text('conversation_id').notNull().references(()=>conversations.id),principalId:text('principal_id').notNull().references(()=>principals.id),lastReadSeq:integer('last_read_seq').notNull().default(0),createdAt:integer('created_at').notNull()},t=>[primaryKey({columns:[t.conversationId,t.principalId]}),index('conversation_member_lookup').on(t.principalId,t.conversationId)]);
 export const agents=sqliteTable('agents',{id:text('id').primaryKey().references(()=>principals.id),workspaceId:text('workspace_id').notNull().references(()=>workspaces.id),ownerId:text('owner_id').notNull().references(()=>principals.id),agentKey:text('agent_key').notNull(),name:text('name').notNull(),description:text('description').notNull(),version:text('version').notNull(),scope:text('scope').notNull(),enabled:integer('enabled').notNull().default(1),runtime:text('runtime').notNull(),handlerKey:text('handler_key'),tokenHash:text('token_hash').unique(),lastSeenAt:integer('last_seen_at'),metadata:text('metadata').notNull(),createdAt:integer('created_at').notNull()},t=>[uniqueIndex('agent_key_unique').on(t.workspaceId,t.agentKey),uniqueIndex('agent_name_unique').on(t.workspaceId,t.name)]);
 export const agentVersions=sqliteTable('agent_versions',{agentId:text('agent_id').notNull().references(()=>agents.id),version:text('version').notNull(),manifest:text('manifest').notNull(),createdAt:integer('created_at').notNull()},t=>[primaryKey({columns:[t.agentId,t.version]})]);
+export const agentMemberGrants=sqliteTable('agent_member_grants',{
+ agentId:text('agent_id').notNull().references(()=>agents.id),
+ userId:text('user_id').notNull().references(()=>principals.id)
+},t=>[primaryKey({columns:[t.agentId,t.userId]})]);
 export const agentGrants=sqliteTable('agent_grants',{agentId:text('agent_id').notNull().references(()=>agents.id),conversationId:text('conversation_id').notNull().references(()=>conversations.id)},t=>[primaryKey({columns:[t.agentId,t.conversationId]})]);
 export const installations=sqliteTable('installations',{userId:text('user_id').notNull().references(()=>principals.id),agentId:text('agent_id').notNull().references(()=>agents.id)},t=>[primaryKey({columns:[t.userId,t.agentId]})]);
 export const messages=sqliteTable('messages',{seq:integer('seq').primaryKey({autoIncrement:true}),id:text('id').notNull().unique(),conversationId:text('conversation_id').notNull().references(()=>conversations.id),senderId:text('sender_id').references(()=>principals.id),clientId:text('client_id'),fingerprint:text('fingerprint'),text:text('text').notNull(),kind:text('kind').notNull(),metadata:text('metadata').notNull(),createdAt:integer('created_at').notNull()},t=>[uniqueIndex('message_client_unique').on(t.conversationId,t.senderId,t.clientId),index('messages_conversation_seq').on(t.conversationId,t.seq)]);
@@ -81,7 +85,7 @@ export const agentStudioSessions=sqliteTable('agent_studio_sessions',{
  workspaceId:text('workspace_id').notNull().references(()=>workspaces.id),
  draft:text('draft').notNull(), messages:text('messages').notNull().default('[]'),
  revision:integer('revision').notNull().default(0), testedRevision:integer('tested_revision'),
- agentId:text('agent_id').unique().references(()=>agents.id), template:text('template'),
+ agentId:text('agent_id').unique().references(()=>agents.id), template:text('template'), sharing:text('sharing'),
  editingAgentId:text('editing_agent_id').references(()=>agents.id), baseVersion:text('base_version'),
  deviceId:text('device_id').references(()=>agents.id), updatedAt:integer('updated_at').notNull()
 },t=>[index('studio_owner_workspace').on(t.ownerId,t.workspaceId,t.updatedAt)]);

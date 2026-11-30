@@ -1,3 +1,4 @@
+import {agentVisibilitySql} from './agent-sharing.mjs';
 import {fail,text,parse,stable,hash,now,one,rows,run,statement,json,body,changeStatement} from './util.mjs';
 import {validate} from './contracts.mjs';
 
@@ -30,7 +31,7 @@ export function createCollaboration({db,services}){
    const a=await services.visibleAgent(aid,t.requested_by,t.workspace_id);
    if(!a.enabled)fail(409,'AGENT_DISABLED','目标 Agent 已停用');
    if(c)await services.canUse(a,c,t.requested_by);
-   else if(a.owner_id!==t.requested_by&&a.scope!=='team')fail(403,'AGENT_SCOPE_DENIED','目标 Agent 尚未授权用于新群聊，请先联系维护者共享');
+   else if(a.owner_id!==t.requested_by&&!['team','members'].includes(a.scope))fail(403,'AGENT_SCOPE_DENIED','目标 Agent 尚未授权用于新群聊，请先联系维护者共享');
    result.push(a);
   }
   return result;
@@ -40,12 +41,12 @@ export function createCollaboration({db,services}){
  async function catalog(a,data){
   const {t}=await authorize(a,data),uid=t.requested_by;
   const humans=(await one(db,"SELECT COUNT(*) n FROM conversation_members cm JOIN principals p ON p.id=cm.principal_id WHERE cm.conversation_id=? AND p.kind='human'",t.conversation_id)).n;
-  const available=await rows(db,`SELECT a.id,a.name,a.description,a.owner_id,a.scope,a.enabled,a.runtime,a.last_seen_at,v.manifest FROM agents a JOIN agent_versions v ON v.agent_id=a.id AND v.version=a.version WHERE a.workspace_id=? AND a.enabled=1 AND (a.owner_id=? OR a.scope='team' OR (a.scope='groups' AND EXISTS(SELECT 1 FROM agent_grants g JOIN conversation_members cm ON cm.conversation_id=g.conversation_id WHERE g.agent_id=a.id AND cm.principal_id=?))) ORDER BY a.created_at LIMIT 50`,t.workspace_id,uid,uid);
+  const available=await rows(db,`SELECT a.id,a.name,a.description,a.owner_id,a.scope,a.enabled,a.runtime,a.last_seen_at,v.manifest FROM agents a JOIN agent_versions v ON v.agent_id=a.id AND v.version=a.version WHERE a.workspace_id=? AND a.enabled=1 AND ${agentVisibilitySql} ORDER BY a.created_at LIMIT 50`,t.workspace_id,uid,uid,uid);
   const agents=[];let size=0;
   for(const item of available){
    if(humans>1&&item.scope!=='team'&&!await one(db,'SELECT 1 FROM agent_grants WHERE agent_id=? AND conversation_id=?',item.id,t.conversation_id))continue;
-   const manifest=parse(item.manifest,{}),entry={id:item.id,name:item.name,description:item.description.slice(0,240),connected:item.runtime==='embedded'||item.last_seen_at>now()-90000,can_join_new_group:item.owner_id===uid||item.scope==='team',capabilities:(manifest.capabilities||[]).filter(c=>item.id!==a.id&&!c.platform_actions?.length).slice(0,8).map(c=>({id:c.id,name:c.name,description:(c.description||'').slice(0,500),effect:c.effect,input_schema:c.input_schema}))};
-   entry.allowed_conversation_ids=item.owner_id===uid||item.scope==='team'?null:(await rows(db,'SELECT g.conversation_id FROM agent_grants g JOIN conversation_members cm ON cm.conversation_id=g.conversation_id WHERE g.agent_id=? AND cm.principal_id=?',item.id,uid)).map(g=>g.conversation_id);entry.member_of=(await rows(db,'SELECT cm.conversation_id FROM conversation_members cm JOIN conversation_members human ON human.conversation_id=cm.conversation_id WHERE cm.principal_id=? AND human.principal_id=?',item.id,uid)).map(g=>g.conversation_id);if(!entry.capabilities.length)continue;
+   const manifest=parse(item.manifest,{}),entry={id:item.id,name:item.name,description:item.description.slice(0,240),connected:item.runtime==='embedded'||item.last_seen_at>now()-90000,can_join_new_group:item.owner_id===uid||['team','members'].includes(item.scope),capabilities:(manifest.capabilities||[]).filter(c=>item.id!==a.id&&!c.platform_actions?.length).slice(0,8).map(c=>({id:c.id,name:c.name,description:(c.description||'').slice(0,500),effect:c.effect,input_schema:c.input_schema}))};
+   entry.allowed_conversation_ids=item.owner_id===uid||['team','members'].includes(item.scope)?null:(await rows(db,'SELECT g.conversation_id FROM agent_grants g JOIN conversation_members cm ON cm.conversation_id=g.conversation_id WHERE g.agent_id=? AND cm.principal_id=?',item.id,uid)).map(g=>g.conversation_id);entry.member_of=(await rows(db,'SELECT cm.conversation_id FROM conversation_members cm JOIN conversation_members human ON human.conversation_id=cm.conversation_id WHERE cm.principal_id=? AND human.principal_id=?',item.id,uid)).map(g=>g.conversation_id);if(!entry.capabilities.length)continue;
    size+=JSON.stringify(entry).length;if(size>55000)break;agents.push(entry);
   }
   const candidates=await rows(db,"SELECT c.id,c.name FROM conversations c JOIN conversation_members cm ON cm.conversation_id=c.id WHERE c.workspace_id=? AND cm.principal_id=? AND c.kind='group' ORDER BY c.created_at LIMIT 50",t.workspace_id,uid),conversations=[];
@@ -101,7 +102,7 @@ export function createCollaboration({db,services}){
    let result,message;
    if(op.type==='conversation.create'){
     const cid='conv_'+(await hash('delegated:'+t.id+':'+key)).slice(0,32),members=[...op.agent_ids];
-    if(a.owner_id===t.requested_by||a.scope==='team')members.push(a.id);
+    if(a.owner_id===t.requested_by||['team','members'].includes(a.scope))members.push(a.id);
     await services.createConversation(t.requested_by,t.workspace_id,{name:op.name,members:[...new Set(members)]},{conversationId:cid});
     const c=await target(t,cid);result={action_key:key,action:op.type,conversation:await safeConversation(t,c)};message='已创建协作群聊：'+result.conversation.name;
    }else if(op.type==='conversation.invite_agents'){

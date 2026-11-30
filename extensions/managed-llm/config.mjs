@@ -67,7 +67,7 @@ export function managedConfig(databasePath,{probeTimeout=15000}={}){
  const columns='deployment,protocol,base_url,model_name,api_key_enc,api_key_hint,custom_headers_enc,persona_config,runtime_config,last_verified_at,updated_at';
  async function create(s,uid,wid,d){
   const c=prepare(d.llm_config),m=validateManifest(d.manifest,c),params=values(c,null,uid);
-  const result=await s.registerAgent(uid,wid,m,{runtime:'managed_llm',scope:d.scope??'private',groups:d.groups??[],configStatement:aid=>statement(s.db,'INSERT INTO agent_model_configs(agent_id,'+columns+') VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',[aid,...params])});
+  const result=await s.registerAgent(uid,wid,m,{runtime:'managed_llm',scope:d.scope??'private',groups:d.groups??[],member_ids:d.member_ids??[],configStatement:aid=>statement(s.db,'INSERT INTO agent_model_configs(agent_id,'+columns+') VALUES(?,?,?,?,?,?,?,?,?,?,?,?)',[aid,...params])});
   return {agent_id:result.agent_id,runtime:'managed_llm',workspace_id:wid};
  }
  async function route(s,user,req,url){

@@ -83,3 +83,16 @@
  .studio-basics fieldset+fieldset{grid-template-columns:1fr;gap:10px;margin-top:16px}
  .studio-basics textarea{min-height:46px}.studio-basics :is(input,select){min-height:38px}
 }
+
+.studio-basics .studio-audience-option{position:relative;color:var(--text);cursor:pointer}
+.studio-audience-option>input[type=radio]{position:absolute;right:11px;top:12px;width:15px;height:15px;min-height:0;margin:0;accent-color:var(--blue)}
+.studio-audience-option>span{display:grid;grid-template-columns:18px 1fr;align-items:center;gap:5px 8px;padding:12px 32px 12px 12px;border:1px solid var(--line);border-radius:10px;background:var(--panel)}
+.studio-audience-option svg{color:var(--secondary);width:17px;height:17px}.studio-audience-option strong{font-size:13px;font-weight:600}
+.studio-audience-option small{grid-column:2}.studio-audience-option input:checked+span{border-color:var(--blue);background:var(--blue-soft,var(--soft))}
+.studio-audience-option input:focus-visible+span{outline:2px solid var(--blue);outline-offset:2px}
+.audience-members{display:flex;gap:6px 16px;flex-wrap:wrap;max-height:160px;overflow:auto;margin-top:12px;padding:8px 0}
+.audience-members label{display:inline-flex;align-items:center;gap:6px;cursor:pointer;font-size:13px}
+.audience-members input[type=checkbox]{width:16px;height:16px;min-height:0;margin:0;accent-color:var(--blue)}.audience-empty{margin-top:10px!important}
+.studio-action-rules{font-size:12px;color:var(--secondary);max-height:40%;overflow:auto;flex-shrink:0}
+.studio-action-rules fieldset{display:grid;gap:6px;border:0;padding:5px 0}.studio-action-rules label{display:grid;gap:3px}
+.studio-action-rules textarea{width:100%;min-height:38px;font:inherit;color:var(--text);border:1px solid var(--line);border-radius:7px;padding:6px;background:var(--soft)}
