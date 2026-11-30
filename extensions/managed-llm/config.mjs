@@ -3,7 +3,7 @@ import {fail,one,statement,json,body,stable,now,id} from '../../core/util.mjs';
 import {normalizeManifest} from '../../core/contracts.mjs';
 import {presets,styles,runtimeDefaults,composeSystemPrompt} from '../../web/agent-llm-form.js';
 import {encryptSecret,decryptSecret,maskSecret,masterKey,transportKeys} from './crypto.mjs';
-import {validateModelUrl,cleanHeaders,listModels,testModelConnection} from './provider.mjs';
+import {validateModelUrl,cleanHeaders,listModels,testModelConnection,invokeFunction} from './provider.mjs';
 
 function bad(message){fail(400,'MODEL_CONFIG',message);}
 function choice(v,allowed,label){if(!allowed.includes(v))bad('请选择有效的'+label);return v;}
@@ -110,5 +110,19 @@ export function managedConfig(databasePath,{probeTimeout=15000}={}){
   return json({ok:true,version:m.version});
  }
  async function load(s,aid){const r=await one(s.db,'SELECT * FROM agent_model_configs WHERE agent_id=?',aid);return prepare({},r);}
- return {create,route,load};
+ async function bindStudio(s,uid,aid,data){
+  const row=await one(s.db,'SELECT * FROM agent_model_configs WHERE agent_id=?',aid);
+  const c=prepare(data,row);
+  limit(uid);
+  const probe=await testModelConnection(c,{timeoutMs:probeTimeout});
+  if(!probe.ok)bad(probe.error_message+'。'+probe.suggestion);
+  try{
+   const answer=await invokeFunction(c,{name:'verify_connection',parameters:{type:'object',properties:{ok:{type:'boolean'}},required:['ok'],additionalProperties:false},instructions:'Call verify_connection with ok=true.',input:{check:'structured response'}});
+   if(answer?.ok!==true)bad('模型未通过结构化调用测试');
+  }catch{bad('此连接无法完成函数调用，请核对模型与协议。');}
+  verified.set(uid+connectionId(c),{at:now(),expires:now()+900000});
+  const params=values(c,row,uid);
+  await statement(s.db,'INSERT INTO agent_model_configs(agent_id,'+columns+') VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(agent_id) DO UPDATE SET '+columns.split(',').map(k=>k+'=excluded.'+k).join(','),[aid,...params]).run();
+ }
+ return {create,route,load,bindStudio};
 }

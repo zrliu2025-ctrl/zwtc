@@ -1,0 +1,170 @@
+import {ApiError,body,fail,id,json,now,one,rows,run,statement,text} from '../../core/util.mjs';
+import {assetScopeSql} from '../../core/access-scope.mjs';
+import {validate} from '../../core/contracts.mjs';
+import {redactSecrets} from '../steward/responses.mjs';
+import {applyPatch,blank,manifest,obj,readiness,str,sharedTemplate} from './blueprint.mjs';
+import {assertReady,casesFor,runHarness,tailor} from './harness.mjs';
+
+const base='/api/agent-studio/';
+function changed(){fail(409,'STUDIO_CHANGED','草稿已有新版本，请重新打开后继续。');}
+function view(row,mock){
+ const draft=JSON.parse(row.draft);
+ return {draft,revision:row.revision,tested_revision:row.tested_revision,messages:JSON.parse(row.messages),mock_mode:mock,...readiness(draft)};
+}
+function eventStream(work){
+ const enc=new TextEncoder();
+ return new Response(new ReadableStream({async start(ctrl){
+  const emit=(type,data)=>ctrl.enqueue(enc.encode('event: '+type+'\ndata: '+JSON.stringify(data)+'\n\n'));
+  try{emit('progress',{message:'小智正在整理工作规则'});emit('result',await work());}
+  catch(e){emit('error',{message:e instanceof ApiError?e.message:'这次量体没有完成，请重试。'});}
+  finally{ctrl.close();}
+ }}),{headers:{'Content-Type':'text/event-stream','Cache-Control':'no-store','X-Accel-Buffering':'no'}});
+}
+export function agentStudio(model,models){
+ async function get(s,uid,sid){
+  const r=await one(s.db,'SELECT * FROM agent_studio_sessions WHERE id=? AND owner_id=?',sid,uid);
+  if(!r)fail(404,'STUDIO_MISSING','找不到这个工坊会话');
+  await s.member(r.workspace_id,uid);return r;
+ }
+ async function route(s,user,req,url){
+  const path=url.pathname.slice(base.length),uid=user.id,db=s.db;
+  if((path==='templates'||path==='sessions')&&req.method==='GET'){
+   const wid=(await s.workspaceFor(uid,url.searchParams.get('workspace_id'))).id;
+   if(path==='templates'){
+    const data=await rows(db,'SELECT id,template FROM agent_studio_sessions WHERE workspace_id=? AND template IS NOT NULL ORDER BY updated_at DESC LIMIT 80',wid);
+    return json({templates:data.map(r=>({id:r.id,...JSON.parse(r.template)}))});
+   }
+   return json({sessions:await rows(db,"SELECT id,json_extract(draft,'$.name') name,updated_at FROM agent_studio_sessions WHERE owner_id=? AND workspace_id=? AND agent_id IS NULL ORDER BY updated_at DESC LIMIT 30",uid,wid)});
+  }
+  if(path==='sessions'&&req.method==='POST'){
+   const d=await body(req),w=await s.workspaceFor(uid,d.workspace_id),sid=id('agt');let draft=blank(sid);
+   if(d.from_template_id){const src=await one(db,'SELECT template FROM agent_studio_sessions WHERE id=? AND workspace_id=? AND template IS NOT NULL',text(d.from_template_id,'模板',100),w.id);
+    if(!src)fail(404,'STUDIO_TEMPLATE','同款不存在或不在当前频道');
+    const shared=JSON.parse(src.template);
+    const prefix=shared.name.slice(0,24);
+    let name=prefix,index=1;
+    while(await one(db,'SELECT 1 FROM agents WHERE workspace_id=? AND name=?',w.id,name)){name=prefix+' · 同款'+(index===1?'':index);index++;}
+    draft=applyPatch(draft,{...shared,name});
+   }
+   await run(db,'INSERT INTO agent_studio_sessions(id,owner_id,workspace_id,draft,updated_at) VALUES(?,?,?,?,?)',sid,uid,w.id,JSON.stringify(draft),now());
+   return json(view(await get(s,uid,sid),model.mock),201);
+  }
+  const match=path.match(/^sessions\/([^/]+)(?:\/(chat|draft|fitting-room\/cases|fitting-room\/run|publish|connection))?$/);
+  if(!match)fail(404,'STUDIO_ROUTE','工坊接口不存在');
+  const [,sid,action]=match,row=await get(s,uid,sid),draft=JSON.parse(row.draft);
+  if(!action&&req.method==='GET')return json(view(row,model.mock));
+  if(action==='connection'&&row.agent_id)return connection(s,uid,row,req);
+  if(req.method!=='POST')fail(405,'METHOD','请使用 POST');
+  const d=await body(req);
+  if(row.agent_id){if(action==='publish')return json({agent_id:sid,shared:!!row.template});fail(409,'STUDIO_PUBLISHED','此分身已发布');}
+  if(d.revision!==undefined&&d.revision!==row.revision)changed();
+  const messages=JSON.parse(row.messages);
+  async function save(patch,transcript){
+   const next=applyPatch(draft,patch);
+   const saved=await run(db,'UPDATE agent_studio_sessions SET draft=?,messages=?,revision=revision+1,tested_revision=NULL,updated_at=? WHERE id=? AND revision=? AND agent_id IS NULL',JSON.stringify(next),JSON.stringify(transcript),now(),sid,row.revision);
+   if(!saved.meta.changes)changed();
+   return view(await get(s,uid,sid),model.mock);
+  }
+  if(action==='chat'){
+   const message=redactSecrets(text(d.message,'量体消息',10000));
+   const work=async()=>{
+    const reply=await tailor(model,draft,messages,message,req.signal);
+    const patch=reply.patch,assistant_message=reply.assistant_message.replace(/JSON\s*Schema|JSON/gi,'工作配置').replace(/Tool\s*Calling/gi,'调用能力').replace(/Prompt/gi,'工作指令');
+    const history=[...messages,{role:'user',content:message},{role:'assistant',content:assistant_message}].slice(-40);
+    return {...await save(patch,history),assistant_message};
+   };
+   return req.headers.get('accept')?.includes('text/event-stream')?eventStream(work):json(await work());
+  }
+  if(action==='draft')return json(await save(d.patch,messages));
+  if(action==='publish'){
+   assertReady(draft);
+   if(row.tested_revision!==row.revision)fail(409,'STUDIO_UNTESTED','请先在试衣间测试当前版本');
+   const shared=d.share_as_template===true;
+   const published={...draft,status:'published',is_shared_template:shared};
+   // Register, install, freeze the tested revision and expose its public projection atomically.
+   try{await s.registerAgent(uid,row.workspace_id,manifest(draft),{runtime:'studio',fixedId:sid,configStatement:aid=>statement(db,
+    'UPDATE agent_studio_sessions SET agent_id=?,template=?,draft=CASE WHEN revision=? AND tested_revision=revision AND agent_id IS NULL THEN ? ELSE NULL END,updated_at=? WHERE id=?',
+    [aid,shared?JSON.stringify(sharedTemplate(draft)):null,row.revision,JSON.stringify(published),now(),sid])});}
+   catch(e){if(e.message?.includes('NOT NULL constraint failed: agent_studio_sessions.draft'))changed();const current=await get(s,uid,sid);if(!current.agent_id)throw e;}
+   return json({agent_id:sid,shared:!!(await get(s,uid,sid)).template});
+  }
+  assertReady(draft);
+  if(action==='fitting-room/cases')return json({revision:row.revision,cases:await casesFor(model,draft,req.signal)});
+  if(action==='fitting-room/run'){
+   const event=d.simulated_event??null;
+   if(event)validate(obj({type:{enum:['device_event','schedule']},description:str(2000),properties:{type:'object',maxProperties:16,additionalProperties:{anyOf:[str(100,0),{type:'number'},{type:'boolean'}]}}},['type','description']),event,'模拟事件');
+   const input=redactSecrets(text(event?event.description:d.test_input,'试衣间输入',4000));
+   const result=await runHarness(model,draft,{input,event,signal:req.signal});
+   const saved=await run(db,'UPDATE agent_studio_sessions SET tested_revision=revision WHERE id=? AND revision=? AND agent_id IS NULL',sid,row.revision);
+   if(!saved.meta.changes)changed();return json({...result,revision:row.revision,mock_mode:model.mock});
+  }
+  fail(404,'STUDIO_ROUTE','工坊接口不存在');
+ }
+ async function deviceChoices(s,uid,wid){
+  return rows(s.db,`SELECT DISTINCT a.id,a.name FROM office_resources r JOIN agents a ON a.id=r.agent_id AND a.workspace_id=r.workspace_id WHERE r.workspace_id=? AND a.enabled=1 AND ${assetScopeSql('r','resource')} ORDER BY a.name`,wid,uid,uid);
+ }
+ async function connection(s,uid,row,req){
+  const isDevice=JSON.parse(row.draft).category==='device';
+  if(req.method==='GET')return json({device_id:row.device_id,devices:isDevice?await deviceChoices(s,uid,row.workspace_id):[],supports_custom_model:!!models,custom_model:!!await one(s.db,'SELECT 1 FROM agent_model_configs WHERE agent_id=?',row.id)});
+  if(req.method!=='POST')fail(405,'METHOD','请使用 POST');
+  const d=await body(req);
+  if(d.kind==='device'&&isDevice){
+   if(d.device_id&&!(await deviceChoices(s,uid,row.workspace_id)).some(x=>x.id===d.device_id))fail(403,'STUDIO_DEVICE','请选择当前频道已授权的设备资源');
+   const draft=JSON.parse(row.draft);
+   draft.device_profile={...(draft.device_profile||{model:'',location:'',warranty_until:'',mock_properties:{}}),mode:d.device_id?'real':'virtual'};
+   await run(s.db,'UPDATE agent_studio_sessions SET device_id=?,draft=? WHERE id=?',d.device_id||null,JSON.stringify(draft),row.id);
+  }else if(d.kind==='default_model')await run(s.db,'DELETE FROM agent_model_configs WHERE agent_id=?',row.id);
+  else if(d.kind==='model'){if(!models)fail(503,'STUDIO_MODEL_HOST','自定义连接器需要 Node 团队服务');await models.bindStudio(s,uid,row.id,d.config);}
+  else fail(400,'STUDIO_CONNECTION','连接器类型无效');
+  return json({ok:true});
+ }
+ async function execute(s,a,job,signal){
+  const row=await one(s.db,'SELECT * FROM agent_studio_sessions WHERE agent_id=?',a.id);
+  const draft=JSON.parse(row.draft),config=await one(s.db,'SELECT 1 FROM agent_model_configs WHERE agent_id=?',a.id);
+  const decision=job.signals.at(-1)?.payload;
+  const live=async action=>{
+   if(action.tool==='work_item.create'){
+    const content=job.input.text;
+    return s.executeDataTool(a,{task_id:job.task_id,lease_token:job.lease_token,tool:'work_items.create',action_key:'studio-work-item',args:{title:content.slice(0,90),goal:content.slice(0,5000),acceptance:[]}});
+   }
+   if(action.tool==='notify')return {delivery:'在本次群聊回复中提醒'};
+   if(action.tool==='device.status'&&!row.device_id&&draft.device_profile?.mode==='virtual')return {simulated:true,message:'虚拟设备样例',properties:draft.device_profile.mock_properties};
+   if(action.tool!=='device.status'||!row.device_id)return {unavailable:true,message:'未连接此动作的执行器'};
+   const c=await s.conversation(job.conversation_id,job.requester_id);
+   const connected=await s.visibleAgent(row.device_id,job.requester_id,row.workspace_id);await s.canUse(connected,c,job.requester_id);
+   // Do not relay a private snapshot to a wider group just because the requester owns it.
+   const privateChat=c.kind==='direct'&&(await one(s.db,"SELECT COUNT(*) n FROM conversation_members cm JOIN principals p ON p.id=cm.principal_id WHERE cm.conversation_id=? AND p.kind='human'",c.id)).n===1;
+   const scope=privateChat?assetScopeSql('r','resource'):"(r.scope='team' OR EXISTS(SELECT 1 FROM office_grants g WHERE r.scope='groups' AND g.kind='resource' AND g.entity_id=r.id AND g.conversation_id=?))";
+   const args=privateChat?[job.requester_id,job.requester_id]:[c.id];
+   const resources=await rows(s.db,`SELECT r.name,r.status,r.attributes,r.last_reported_at FROM office_resources r JOIN agents a ON a.id=r.agent_id AND a.enabled=1 WHERE r.agent_id=? AND r.workspace_id=? AND ${scope} LIMIT 8`,row.device_id,row.workspace_id,...args);
+   return resources.length?{snapshots:resources.map(r=>({...r,attributes:JSON.parse(r.attributes)}))}:{unavailable:true,message:'当前会话没有可读取的设备状态'};
+  };
+  if(decision&&job.checkpoint?.approval){
+   if(decision.approved!==true)return {status:'completed',reply:'已取消这项操作。'};
+   const notes=[];
+   for(const action of job.checkpoint.actions||[]){
+    if(!draft.allowed_tools.includes(action.tool)||action.tool==='reply')continue;
+    const outcome=await live(action);
+    if(outcome.work_item)notes.push('已创建工作单「'+outcome.work_item.title+'」。');
+    else if(outcome.unavailable)notes.push('该操作尚未配置执行器，请通过业务系统办理。');
+    else notes.push(JSON.stringify(outcome).slice(0,700));
+   }
+   return {status:'completed',reply:'已记录确认。'+notes.join('')};
+  }
+  // Only accept event provenance created by the platform's automation engine.
+  const automation=await one(s.db,`SELECT ar.trigger_data FROM automation_runs ar
+   JOIN messages m ON ar.id=json_extract(m.metadata,'$.automation_run_id')
+   JOIN tasks t ON t.message_id=m.id JOIN automation_rules r ON r.id=ar.rule_id
+   WHERE t.id=? AND r.agent_id=? AND r.conversation_id=t.conversation_id AND r.workspace_id=t.workspace_id`,job.task_id,a.id);
+  const source=automation?JSON.parse(automation.trigger_data).event:null;
+  let event=null;
+  if(source?.type==='schedule')event={type:'schedule',description:source.text,scheduled_at:source.scheduled_at};
+  if(source?.type==='resource.state'){
+   const target=await one(s.db,'SELECT agent_id FROM office_resources WHERE id=? AND workspace_id=?',source.id,row.workspace_id);
+   if(!row.device_id||target?.agent_id!==row.device_id)return {status:'completed',reply:'这次事件来自未绑定的设备。'};
+   event={type:'device_event',description:source.text,status:source.status,properties:source.attributes};
+  }
+  return runHarness(model,draft,{input:job.input.text,event,signal,live,override:config?await models.load(s,a.id):null});
+ }
+ return {route,execute};
+}

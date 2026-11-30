@@ -1,3 +1,4 @@
+import {functionRequest,functionResult} from '../agent-studio/wire.mjs';
 import http from 'node:http';
 import https from 'node:https';
 import {lookup} from 'node:dns/promises';
@@ -96,4 +97,11 @@ export async function invokeModel(c,{systemPrompt,userPrompt,signal}){
  if(r.data?.error||['incomplete','failed','cancelled'].includes(r.data?.status))throw new ProviderError('INVALID_RESPONSE',r.status);
  const answer=content(r.data);if(typeof answer!=='string'||!answer.trim())throw new ProviderError('INVALID_RESPONSE',r.status);
  return scrub(answer.trim(),c);
+}
+
+// A single, explicitly selected structured action works on both supported wire protocols.
+export async function invokeFunction(c,call){
+ const [path,payload]=functionRequest(c,call);
+ const {data}=await request(c,path,payload,c.runtime_config.timeout_ms,call.signal);
+ return functionResult(data,call.name,c.protocol);
 }

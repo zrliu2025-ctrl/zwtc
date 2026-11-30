@@ -75,3 +75,12 @@ export const agentModelConfigs=sqliteTable('agent_model_configs',{
  personaConfig:text('persona_config').notNull(),runtimeConfig:text('runtime_config').notNull(),
  lastVerifiedAt:integer('last_verified_at'),updatedAt:integer('updated_at').notNull()
 });
+
+export const agentStudioSessions=sqliteTable('agent_studio_sessions',{
+ id:text('id').primaryKey(), ownerId:text('owner_id').notNull().references(()=>principals.id),
+ workspaceId:text('workspace_id').notNull().references(()=>workspaces.id),
+ draft:text('draft').notNull(), messages:text('messages').notNull().default('[]'),
+ revision:integer('revision').notNull().default(0), testedRevision:integer('tested_revision'),
+ agentId:text('agent_id').unique().references(()=>agents.id), template:text('template'),
+ deviceId:text('device_id').references(()=>agents.id), updatedAt:integer('updated_at').notNull()
+},t=>[index('studio_owner_workspace').on(t.ownerId,t.workspaceId,t.updatedAt)]);
