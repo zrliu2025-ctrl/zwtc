@@ -84,3 +84,10 @@ export const agentStudioSessions=sqliteTable('agent_studio_sessions',{
  agentId:text('agent_id').unique().references(()=>agents.id), template:text('template'),
  deviceId:text('device_id').references(()=>agents.id), updatedAt:integer('updated_at').notNull()
 },t=>[index('studio_owner_workspace').on(t.ownerId,t.workspaceId,t.updatedAt)]);
+
+export const agentServiceConnections=sqliteTable('agent_service_connections',{
+ agentId:text('agent_id').primaryKey().references(()=>agents.id),
+ baseUrl:text('base_url').notNull(),readPath:text('read_path').notNull(),
+ queryParam:text('query_param').notNull().default(''),readRules:text('read_rules').notNull().default('[]'),tokenEnc:text('token_enc'),
+ verifiedAt:integer('verified_at').notNull()
+});

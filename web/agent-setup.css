@@ -32,3 +32,11 @@
 .llm-flag{display:flex;gap:9px;align-items:center;min-height:32px;font-size:12px;color:var(--text)}.llm-flag input{accent-color:var(--blue)}
 .llm-advanced,.llm-review{margin-top:16px;border-top:1px solid var(--line);padding-top:12px}.llm-review{display:grid;gap:8px;border:0}.llm-advanced #llm-system_prompt{height:110px}.llm-content .setup-entry-modes{max-width:100%;flex-wrap:wrap}
 @media(max-width:560px){.llm-content{padding:15px}.llm-content .setup-basic-grid{grid-template-columns:minmax(0,1fr);gap:0}.llm-content .setup-entry-modes button{padding:7px}.llm-header{flex-wrap:wrap}}
+
+.svc-entry,.svc-presets,.svc-discover,.svc-inline{display:flex;align-items:center;gap:8px;flex-wrap:wrap}
+.svc-fields{display:grid;gap:12px}.svc-fields .form-field{margin:0}
+.svc-presets [aria-pressed="true"]{background:var(--accent-soft,#eaf2ff);color:var(--accent,#2467bb)}
+.svc-discover span,.svc-note,.svc-inline{font-size:12px;color:var(--muted,#566577)}
+.svc-result{margin-top:14px}.svc-result strong{color:#287653;font-size:13px}
+.svc-result pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:170px;overflow:auto;background:var(--bg,#f3f5f8);padding:10px;border-radius:8px}
+@media(max-width:650px){.page-heading:has(.svc-entry){flex-wrap:wrap;gap:8px}}

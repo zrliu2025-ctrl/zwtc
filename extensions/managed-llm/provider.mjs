@@ -84,6 +84,8 @@ function query(c,system,user,max,temperature){
  return c.protocol==='responses'?['/responses',{...opts,store:false,max_output_tokens:max,instructions:system,input:user}]:['/chat/completions',{...opts,max_tokens:max,messages:[{role:'system',content:system},{role:'user',content:user}]}];
 }
 function content(d){return d?.choices?.[0]?.message?.content||d?.output_text||(Array.isArray(d?.output)?d.output.filter(x=>x.type==='message').flatMap(x=>x.content||[]).filter(x=>x.type==='output_text').map(x=>x.text).join('\n'):undefined);}
+// Service reads use the same address checks, socket-pinned DNS, redirect policy and size limit.
+export async function readServiceJson(config,path,signal){return request(config,path,null,8000,signal);}
 export async function listModels(c){const {data}=await request(c,'/models',null,8000);if(!Array.isArray(data?.data))throw new ProviderError('INVALID_RESPONSE');return [...new Set(data.data.map(m=>m?.id).filter(id=>typeof id==='string'&&id.length<=200).map(id=>scrub(id,c)))].slice(0,100);}
 export async function testModelConnection(c,{timeoutMs=15000}={}){
  const start=performance.now();let status=0;

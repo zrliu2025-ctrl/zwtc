@@ -39,7 +39,7 @@ async function collect(job,config,tool,scrub){
  }
  return {sources,records};
 }
-export function managedLlmRuntime(s,{models,studio,invokeModel,scrub,concurrency=3}){
+export function managedLlmRuntime(s,{models,studio,serviceApis,invokeModel,scrub,concurrency=3}){
  const active=new Map();let closing=false;
  async function run(a,job,controller){
   const identity={task_id:job.task_id,lease_token:job.lease_token};
@@ -59,7 +59,11 @@ export function managedLlmRuntime(s,{models,studio,invokeModel,scrub,concurrency
    return tool(name,args,key);
   }
   try{
-   await check();await event('progress',{percent:15,message:'正在整理上下文'},'context');
+   await check();await event('progress',{percent:15,message:a.runtime==='service_api'?'正在读取服务接口':'正在整理上下文'},'context');
+   if(a.runtime==='service_api'){
+    const output=await serviceApis.execute(s,a,job,controller.signal);await check();
+    await event('completed',{output},'done');return;
+   }
    if(a.runtime==='studio'){
     const result=await studio.execute(s,a,job,controller.signal);await check();
     if(result.status==='approval_required'){
@@ -92,7 +96,7 @@ export function managedLlmRuntime(s,{models,studio,invokeModel,scrub,concurrency
  }
  async function pump(){
   if(closing||active.size>=concurrency)return;
-  const candidates=await rows(s.db,"SELECT DISTINCT a.* FROM agents a JOIN tasks t ON t.agent_id=a.id WHERE (a.runtime='studio' OR (? AND a.runtime='managed_llm')) AND a.enabled=1 AND (t.status='queued' OR (t.status='running' AND t.lease_expires_at<?)) ORDER BY t.created_at",models?1:0,Date.now());
+  const candidates=await rows(s.db,"SELECT DISTINCT a.* FROM agents a JOIN tasks t ON t.agent_id=a.id WHERE (a.runtime='studio' OR (? AND a.runtime='managed_llm') OR (? AND a.runtime='service_api')) AND a.enabled=1 AND (t.status='queued' OR (t.status='running' AND t.lease_expires_at<?)) ORDER BY t.created_at",models?1:0,serviceApis?1:0,Date.now());
   for(const a of candidates){
    if(closing||active.size>=concurrency)break;if(active.has(a.id))continue;
    const job=await s.claimTask(a);if(!job)continue;

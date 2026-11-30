@@ -44,3 +44,11 @@ Node 在 `.env` 或服务环境变量中读取配置。Worker 通过环境绑定
 会话 API 统一位于 `/api/agent-studio` 下。创建会话使用 `POST /sessions`，每次变更携带当前 `revision`。会话支持 `chat`、`draft`、`fitting-room/cases`、`fitting-room/run`、`publish` 和发布后的 `connection`。聊天默认 JSON，指定 `Accept: text/event-stream` 会返回进度与已校验的草稿结果。通过 `GET /sessions?workspace_id=…` 恢复草稿，使用 `GET /templates?workspace_id=…` 获取同款。
 
 运行 `npm test`、`npm run build` 和 `node scripts/verify-worker.mjs` 验证。项目没有独立的 lint 或类型检查脚本。
+
+## 直接接入现有服务
+
+在 Node 团队版或本机版打开「Agent → 接入服务接口」。填写基础地址、名称和服务专用 Bearer Token。点「读取接口列表」可从 OpenAPI 或根路径公布的 JSON 目录选择只读 GET 操作。如果服务没有清单，按其文档填写查询路径。点「测试查询」查看实际响应，确认后点「接入为 Agent」。已注册的服务可从「服务连接」更新令牌或查询路径。
+
+- 每个服务 Agent 绑定一个返回 JSON 的默认读取操作。预设也可用 `queries` 指定带 `name`、`path`、`keywords` 的附加只读操作。测试通过后随 Agent 保存，在群聊中按提问匹配。例如打印助手可分别查询打印状态与耗材余量。没有查询参数时，群聊 @ 会读取该操作的最新结果。选中带有受支持查询参数的操作时，会把 @ 后的文字作为该参数的值。
+- 初始可见范围为「仅自己」，可使用原有的共享与邀请功能。模型凭证和服务令牌分别配置，服务令牌加密保存。
+- 公网服务使用 HTTPS。管理员可在 Node 服务环境的 `ZW_SERVICE_PRESETS` 中配置内网服务的名称、基础地址、分类和可选的已知查询路径。示例见 `.env.example`。更改后重启 Node 服务。该配置仅保存地址与展示信息，令牌在维护者界面填写。

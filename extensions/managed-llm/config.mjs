@@ -51,7 +51,7 @@ export function managedConfig(databasePath,{probeTimeout=15000}={}){
   if(!d||typeof d!=='object')bad('缺少模型配置');
   const stored=row?publicConfig(row):{};
   const c=normalize({...stored,...d,persona_config:{...stored.persona_config,...d.persona_config},runtime_config:{...stored.runtime_config,...d.runtime_config}},needModel);
-  const secrets=d.secret_box?(transport||=transportKeys()).open(d.secret_box):d;
+  const secrets=openCredentials(d);
   const supplied=str(secrets.api_key??'',8000,'API Key');
   const headers=secrets.custom_headers==null?null:cleanHeaders(secrets.custom_headers);
   if(row&&new URL(row.base_url).origin!==new URL(c.base_url).origin&&(row.api_key_enc&&!supplied||row.custom_headers_enc&&headers===null))bad('更换服务地址时请重新输入凭证或清除原 Header');
@@ -124,5 +124,6 @@ export function managedConfig(databasePath,{probeTimeout=15000}={}){
   const params=values(c,row,uid);
   await statement(s.db,'INSERT INTO agent_model_configs(agent_id,'+columns+') VALUES(?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(agent_id) DO UPDATE SET '+columns.split(',').map(k=>k+'=excluded.'+k).join(','),[aid,...params]).run();
  }
- return {create,route,load,bindStudio};
+ function openCredentials(d){return d.secret_box?(transport||=transportKeys()).open(d.secret_box):d;}
+ return {create,route,load,bindStudio,openCredentials};
 }
