@@ -54,7 +54,7 @@ test('频道对应独立网络，成员、群聊、Agent 与任务按网络隔�
  const initial=await bootstrap(app,owner),oldCid=initial.conversations[0].id,oldAgent=await addAgent(app,owner,oldCid,manifest('network.echo'));
  await message(app,owner,oldCid,oldAgent.agent_id,'old-network-message','原网络的消息');
  assert.equal((await request(app,'/api/workspaces',{method:'POST',cookie:owner.cookie,body:{name:' '}})).status,400);
- const created=await request(app,'/api/workspaces',{method:'POST',cookie:owner.cookie,body:{name:'研发网络'}});assert.equal(created.status,201);
+ const created=await request(app,'/api/workspaces',{method:'POST',cookie:owner.cookie,body:{name:'研发网络#012345'}});assert.equal(created.status,201);
  const network=created.value.workspace;assert.notEqual(network.id,owner.wid);assert.equal(network.owner_id,owner.user.id);
  const next=await bootstrap(app,{...owner,wid:network.id});assert.equal(next.role,'owner');assert.equal(next.users.length,1);assert.equal(next.agents.length,0);assert.equal(next.tasks.length,0);assert.equal(next.conversations.length,1);assert.equal(next.conversations[0].messages.length,0);
  const newCid=next.conversations[0].id;
@@ -119,4 +119,52 @@ test('表单定义的能力可直接由独立 SDK 执行并回传结果',async t
  const job=await client.poll();assert.ok(job);
  await client.execute(job,{'capability.1':async(input,ctx)=>{await ctx.progress({percent:60,message:'整理中'});return {content:input.text.split('\n').map((item,index)=>`${index+1}. ${item}`).join('\n')};}});
  const state=await bootstrap(app,user),task=state.tasks.find(t=>t.id===sent.value.task_ids[0]);assert.equal(task.status,'completed');assert.equal(task.output.content,'1. 第一项\n2. 第二项');assert.ok(state.conversations[0].messages.some(m=>m.metadata.artifact_task_id===task.id));assert.equal(state.agents.find(a=>a.id===registered.value.agent_id).last_seen_at>0,true);
+});
+
+test('频道名称可重复，六位编号全局唯一，邀请须与编号一致',async t=>{
+ const app=await startServer({port:0,databasePath:':memory:',references:false});
+ t.after(()=>app.close());
+ const owner=await register(app,'tag-owner'),guest=await register(app,'tag-guest');
+ const post=(user,route,body)=>request(app,route,{cookie:user.cookie,method:'POST',body});
+ const create=name=>post(owner,'/api/workspaces',{name});
+ for(const label of ['研发组','研发组#12345','研发组#1234567','研发组#１２３４５６','#105218']){
+  assert.equal((await create(label)).status,400,label);
+ }
+ const [a,b]=await Promise.all(['研发组#035218','研发组#931457'].map(create));
+ assert.equal(a.status,201);assert.equal(b.status,201);
+ assert.equal(a.value.workspace.name,'研发组');assert.equal(a.value.workspace.channel_tag,'#035218');
+ assert.notEqual(a.value.workspace.id,b.value.workspace.id);
+ const clash=await Promise.all(['甲组#777777','乙组#777777'].map(create));
+ assert.deepEqual(clash.map(x=>x.status).sort(),[201,409]);
+ assert.equal(clash.find(x=>x.status===409).value.error.code,'CHANNEL_TAG_TAKEN');
+ const list=(await request(app,'/api/workspaces',{cookie:owner.cookie})).value.workspaces;
+ assert.deepEqual(list.filter(w=>w.name==='研发组').map(w=>w.channel_tag).sort(),['#035218','#931457']);
+ assert.match(list.find(w=>w.id===owner.wid).channel_tag,/^#[0-9]{6}$/);
+ const invite=(await post(owner,'/api/invitations',{workspace_id:a.value.workspace.id,max_uses:1})).value;
+ const [tag,oldCode]=invite.code.split(' ');
+ assert.equal(tag,'#035218');assert.match(oldCode,/^zw_invite_/);
+ const join=code=>post(guest,'/api/workspaces/join',{code});
+ assert.equal((await join(oldCode)).value.error.code,'CHANNEL_TAG_REQUIRED');
+ assert.equal((await join('#931457 '+oldCode)).value.error.code,'CHANNEL_TAG_MISMATCH');
+ assert.equal((await join('#035218')).status,400);
+ assert.equal((await request(app,'/api/bootstrap?workspace_id='+a.value.workspace.id,{cookie:guest.cookie})).status,404);
+ const accepted=await join(tag+' '+oldCode);
+ assert.equal(accepted.status,200);assert.equal(accepted.value.workspace_id,a.value.workspace.id);
+ assert.equal((await request(app,'/api/bootstrap?workspace_id='+b.value.workspace.id,{cookie:guest.cookie})).status,404);
+});
+
+test('旧同名频道按稳定顺序补号，保留主键和私人空间',async()=>{
+ const {DatabaseSync}=await import('node:sqlite');
+ const {channelLabel}=await import('../web/channel-label.js');
+ const db=new DatabaseSync(':memory:');
+ try{
+  db.exec("CREATE TABLE workspaces(id TEXT PRIMARY KEY,name TEXT NOT NULL,created_at INTEGER NOT NULL)");
+  const insert=db.prepare('INSERT INTO workspaces VALUES(?,?,?)');
+  insert.run('ws_b','实验室',1);insert.run('ws_a','实验室',1);insert.run('ps_owner','我的空间',0);
+  db.exec(await fs.readFile(new URL('../drizzle/0013_channel_tag.sql',import.meta.url),'utf8'));
+  const all=db.prepare('SELECT * FROM workspaces ORDER BY id').all();
+  assert.deepEqual(all.map(w=>[w.id,channelLabel(w)]),[['ps_owner','我的空间'],['ws_a','实验室#000001'],['ws_b','实验室#000002']]);
+  assert.throws(()=>db.exec("UPDATE workspaces SET channel_tag='#000003' WHERE id='ws_a'"),/IMMUTABLE_CHANNEL_TAG/);
+  assert.throws(()=>db.exec("INSERT INTO workspaces VALUES('ws_c','新组',2,NULL)"),/INVALID_CHANNEL_TAG/);
+ }finally{db.close();}
 });

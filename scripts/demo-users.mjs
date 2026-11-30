@@ -14,7 +14,7 @@ function client(account){let cookie='';return {account,get cookie(){return cooki
 for(const account of fixture.accounts){const c=client(account);if(!account.id){const r=await c.request('/api/auth/register',{email:account.email,name:account.name,password:account.password,workspace_name:account.key==='admin'?fixture.network_name:'个人测试网络 · '+account.name.replace('测试 · ','')});if(r.status===200){account.id=r.value.user.id;account.personal_workspace_id=r.value.workspace_id;await save();}else assert.equal(r.status,409,JSON.stringify(r.value));}
  const signed=await c.ok('/api/auth/login',{email:account.email,password:account.password});account.id=signed.user.id;clients.set(account.key,c);await save();}
 const admin=clients.get('admin'),isolated=clients.get('isolated'),shared=fixture.accounts.filter(a=>a.key!=='isolated');
-const networks=(await admin.ok('/api/workspaces')).workspaces;fixture.workspace_id=fixture.workspace_id||networks.find(w=>w.name===fixture.network_name)?.id;
+const networks=(await admin.ok('/api/workspaces')).workspaces;const fixtureId=fixture.workspace_id||admin.account.personal_workspace_id||'ws_'+admin.account.id;fixture.workspace_id=networks.find(w=>w.id===fixtureId)?.id;
 assert.ok(fixture.workspace_id,'测试网络未找到');const invite=await admin.ok('/api/invitations',{workspace_id:fixture.workspace_id,max_uses:10},201);
 for(const a of shared.filter(a=>a.key!=='admin'))await clients.get(a.key).ok('/api/workspaces/join',{code:invite.code});
 let boot=await admin.ok('/api/bootstrap?workspace_id='+fixture.workspace_id);fixture.conversation_id=fixture.conversation_id||boot.conversations.find(c=>c.kind==='group'&&c.name==='团队协作')?.id;assert.ok(fixture.conversation_id);

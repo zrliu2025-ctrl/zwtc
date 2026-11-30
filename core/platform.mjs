@@ -18,9 +18,27 @@ export function createPlatform({db,authenticateUser,authMode='local',onWorkspace
  async function conversation(conversationId,userId){const c=await one(db,'SELECT c.* FROM conversations c JOIN conversation_members m ON m.conversation_id=c.id WHERE c.id=? AND m.principal_id=?',conversationId,userId);if(!c)fail(404,'CONVERSATION_NOT_FOUND','会话不存在或无权访问');await member(c.workspace_id,userId);return c;}
  async function visibleAgent(agentId,userId,workspaceId){const a=await one(db,`SELECT a.* FROM agents a WHERE a.id=? AND a.workspace_id=? AND (a.owner_id=? OR a.scope='team' OR (a.scope='groups' AND EXISTS(SELECT 1 FROM agent_grants g JOIN conversation_members cm ON cm.conversation_id=g.conversation_id WHERE g.agent_id=a.id AND cm.principal_id=?)))`,agentId,workspaceId,userId,userId);if(!a)fail(404,'AGENT_NOT_FOUND','Agent 不存在或未向你共享');return a;}
  async function canUse(a,c,userId){await visibleAgent(a.id,userId,c.workspace_id);if(a.scope==='groups'&&a.owner_id!==userId&&!await one(db,'SELECT 1 FROM agent_grants WHERE agent_id=? AND conversation_id=?',a.id,c.id))fail(403,'AGENT_SCOPE_DENIED','此 Agent 未共享给当前群聊');}
- async function createWorkspace(userId,name,{workspaceId=id('ws'),conversationId=id('conv')}={}){
+ async function createWorkspace(userId,name,{workspaceId=id('ws'),conversationId=id('conv'),channelTag=null}={}){
   name=text(name,'频道名称',60);const created=now();
-  await db.batch([statement(db,'INSERT OR IGNORE INTO workspaces(id,name,owner_id,created_at) VALUES(?,?,?,?)',[workspaceId,name,userId,created]),statement(db,"INSERT OR IGNORE INTO workspace_members(workspace_id,user_id,role,created_at) VALUES(?,?,'owner',?)",[workspaceId,userId,created]),statement(db,"INSERT OR IGNORE INTO conversations(id,workspace_id,name,kind,owner_id,created_at) VALUES(?,?,'团队协作','group',?,?)",[conversationId,workspaceId,userId,created]),statement(db,'INSERT OR IGNORE INTO conversation_members(conversation_id,principal_id,last_read_seq,created_at) VALUES(?,?,0,?)',[conversationId,userId,created]),changeStatement(db,{workspaceId,type:'workspace.created',entityId:workspaceId,key:'created-'+workspaceId})]);
+  // Allocate the first free suffix in the same SQLite write as a default channel's creation.
+  const insertWorkspace=statement(db,`INSERT INTO workspaces(id,name,owner_id,created_at,channel_tag)
+    VALUES(?,?,?,?,COALESCE(?,(
+      WITH candidates(n) AS (
+        SELECT 0 UNION ALL SELECT CAST(substr(channel_tag,2) AS INTEGER)+1
+        FROM workspaces WHERE channel_tag IS NOT NULL AND channel_tag<'#999999'
+      )
+      SELECT printf('#%06d',n) FROM candidates
+      WHERE NOT EXISTS (SELECT 1 FROM workspaces w WHERE w.channel_tag=printf('#%06d',n))
+      ORDER BY n LIMIT 1
+    ))) ON CONFLICT(id) DO NOTHING`,[workspaceId,name,userId,created,channelTag]);
+  try{
+   await db.batch([insertWorkspace,statement(db,"INSERT OR IGNORE INTO workspace_members(workspace_id,user_id,role,created_at) VALUES(?,?,'owner',?)",[workspaceId,userId,created]),statement(db,"INSERT OR IGNORE INTO conversations(id,workspace_id,name,kind,owner_id,created_at) VALUES(?,?,'团队协作','group',?,?)",[conversationId,workspaceId,userId,created]),statement(db,'INSERT OR IGNORE INTO conversation_members(conversation_id,principal_id,last_read_seq,created_at) VALUES(?,?,0,?)',[conversationId,userId,created]),changeStatement(db,{workspaceId,type:'workspace.created',entityId:workspaceId,key:'created-'+workspaceId})]);
+  }catch(error){
+   const reason=String(error.message)+' '+String(error.cause?.message||'');
+   if(reason.includes('UNIQUE constraint failed: workspaces.channel_tag'))fail(409,'CHANNEL_TAG_TAKEN','这个频道编号已被使用，请换一个六位数字。');
+   if(!channelTag&&reason.includes('INVALID_CHANNEL_TAG'))fail(409,'CHANNEL_TAG_EXHAUSTED','可用频道编号已用尽');
+   throw error;
+  }
   const w=await one(db,'SELECT * FROM workspaces WHERE id=?',workspaceId);await onWorkspaceReady({workspace:w,userId,conversationId,services});return w;
  }
  async function ensureWorkspace(userId,name='wnds 实验室'){
@@ -156,16 +174,46 @@ export function createPlatform({db,authenticateUser,authMode='local',onWorkspace
   if(match){const [,cid,action]=match;if(action==='messages'&&method==='POST')return json(await sendMessage(user.id,cid,await body(request)),201);if(action==='messages'&&method==='GET'){await conversation(cid,user.id);const before=Number(url.searchParams.get('before')||Number.MAX_SAFE_INTEGER);return json({messages:(await rows(db,'SELECT * FROM messages WHERE conversation_id=? AND seq<? ORDER BY seq DESC LIMIT 100',cid,before)).reverse()});}if(action==='members'&&method==='POST')return json(await addMembers(user.id,cid,(await body(request)).members));if(action==='read'&&method==='POST'){await conversation(cid,user.id);await run(db,'UPDATE conversation_members SET last_read_seq=MAX(last_read_seq,(SELECT COALESCE(MAX(seq),0) FROM messages WHERE conversation_id=?)) WHERE conversation_id=? AND principal_id=?',cid,cid,user.id);return json({ok:true});}}
   if(p==='/api/agents/validate'&&method==='POST')return json({manifest:normalizeManifest((await body(request)).manifest)});
   if(p==='/api/agents'&&method==='POST'){const d=await body(request),w=await workspaceFor(user.id,d.workspace_id);return json(await registerAgent(user.id,w.id,d.manifest,{scope:d.scope??'private',groups:d.groups??[]}),201);}
-  if(p==='/api/workspaces'&&method==='GET')return json({workspaces:await rows(db,`SELECT w.id,w.name,m.role,(SELECT COUNT(*) FROM workspace_members x WHERE x.workspace_id=w.id) member_count,(SELECT COUNT(*) FROM agents a WHERE a.workspace_id=w.id AND (a.owner_id=? OR a.scope='team' OR (a.scope='groups' AND EXISTS(SELECT 1 FROM agent_grants g JOIN conversation_members cm ON cm.conversation_id=g.conversation_id WHERE g.agent_id=a.id AND cm.principal_id=?)))) agent_count FROM workspaces w JOIN workspace_members m ON m.workspace_id=w.id WHERE m.user_id=? ORDER BY w.created_at`,user.id,user.id,user.id)});
-  if(p==='/api/workspaces'&&method==='POST'){const d=await body(request);return json({workspace:await createWorkspace(user.id,d.name)},201);}
+  if(p==='/api/workspaces'&&method==='GET')return json({workspaces:await rows(db,`SELECT w.id,w.name,w.channel_tag,m.role,(SELECT COUNT(*) FROM workspace_members x WHERE x.workspace_id=w.id) member_count,(SELECT COUNT(*) FROM agents a WHERE a.workspace_id=w.id AND (a.owner_id=? OR a.scope='team' OR (a.scope='groups' AND EXISTS(SELECT 1 FROM agent_grants g JOIN conversation_members cm ON cm.conversation_id=g.conversation_id WHERE g.agent_id=a.id AND cm.principal_id=?)))) agent_count FROM workspaces w JOIN workspace_members m ON m.workspace_id=w.id WHERE m.user_id=? ORDER BY w.created_at`,user.id,user.id,user.id)});
+  if(p==='/api/workspaces'&&method==='POST'){
+   const d=await body(request),label=text(d.name,'频道名称与编号',67);
+   const match=/^(.+?)(#[0-9]{6})$/u.exec(label);
+   if(!match)fail(400,'CHANNEL_TAG_REQUIRED','请填写频道名称和六位编号，例如 研发组#035218。');
+   return json({workspace:await createWorkspace(user.id,match[1].trim(),{channelTag:match[2]})},201);
+  }
   match=p.match(/^\/api\/agents\/([^/]+)\/(versions|sharing|install|enabled|token)$/);
   if(match){const [,aid,action]=match,a=await one(db,'SELECT * FROM agents WHERE id=?',aid);if(!a)fail(404,'AGENT_NOT_FOUND','Agent 不存在');await member(a.workspace_id,user.id);if(action==='install'&&method==='POST'){await visibleAgent(aid,user.id,a.workspace_id);await run(db,'INSERT OR IGNORE INTO installations(user_id,agent_id) VALUES(?,?)',user.id,aid);return json({ok:true});}if(a.owner_id!==user.id)fail(403,'AGENT_OWNER_REQUIRED','只有维护者可以修改 Agent');if(a.handler_key===petKey&&method==='POST')fail(403,'MANAGED_AGENT','小智由私人空间管理');if(action==='token'&&method==='POST'){if(a.runtime!=='pull')fail(409,'MANAGED_AGENT','内置参考 Agent 不使用外部凭证');const secret=token('zw_agent');await run(db,'UPDATE agents SET token_hash=?,last_seen_at=NULL WHERE id=?',await hash(secret),aid);return json({token:secret,token_once:true});}if(action==='enabled'&&method==='POST'){const d=await body(request);await db.batch([statement(db,'UPDATE agents SET enabled=? WHERE id=?',[d.enabled?1:0,aid]),changeStatement(db,{workspaceId:a.workspace_id,audienceUserId:a.scope==='private'?user.id:null,type:'agent.updated',entityId:aid})]);return json({ok:true});}if(action==='sharing'&&method==='GET')return json({scope:a.scope,groups:(await rows(db,'SELECT conversation_id FROM agent_grants WHERE agent_id=?',aid)).map(g=>g.conversation_id)});if(action==='sharing'&&method==='POST'){const d=await body(request),groups=await sharingGroups(user.id,a.workspace_id,d.scope,d.groups??[]);await db.batch([statement(db,'UPDATE agents SET scope=? WHERE id=?',[d.scope,aid]),statement(db,'DELETE FROM agent_grants WHERE agent_id=?',[aid]),...groups.map(cid=>statement(db,'INSERT INTO agent_grants(agent_id,conversation_id) VALUES(?,?)',[aid,cid])),changeStatement(db,{workspaceId:a.workspace_id,type:'agent.updated',entityId:aid})]);return json({ok:true});}if(action==='versions'&&method==='POST'){const d=await body(request),manifest=normalizeManifest(d.manifest);if(manifest.agent_key!==a.agent_key||manifest.name!==a.name)fail(400,'IDENTITY_IMMUTABLE','更新版本不能改变 Agent key 和名称');if(await one(db,'SELECT 1 FROM agent_versions WHERE agent_id=? AND version=?',aid,manifest.version))fail(409,'VERSION_EXISTS','已发布版本不可覆盖');await db.batch([statement(db,'INSERT INTO agent_versions(agent_id,version,manifest,created_at) VALUES(?,?,?,?)',[aid,manifest.version,JSON.stringify(manifest),now()]),statement(db,'UPDATE agents SET version=?,description=?,metadata=? WHERE id=?',[manifest.version,manifest.description,JSON.stringify(manifest.metadata),aid]),changeStatement(db,{workspaceId:a.workspace_id,audienceUserId:a.scope==='private'?user.id:null,type:'agent.updated',entityId:aid})]);return json({ok:true,version:manifest.version});}}
   match=p.match(/^\/api\/tasks\/([^/]+)\/(control|signals)$/);if(match&&method==='POST'){const d=await body(request);return json(match[2]==='control'?await controlTask(user.id,match[1],d.action,d):await signalTask(user.id,match[1],d));}
-  if(p==='/api/invitations'&&method==='POST'){const d=await body(request),w=await workspaceFor(user.id,d.workspace_id);await member(w.id,user.id,true);if(w.id.startsWith('ps_'))fail(403,'PERSONAL_SPACE','私人空间仅限本人');const secret=token('zw_invite');await run(db,'INSERT INTO invitations(token_hash,workspace_id,created_by,expires_at,uses,max_uses,created_at) VALUES(?,?,?,?,0,?,?)',await hash(secret),w.id,user.id,now()+7*86400000,Math.min(50,Math.max(1,Number(d.max_uses)||10)),now());return json({code:secret,expires_at:now()+7*86400000,workspace_name:w.name},201);}
+  if(p==='/api/invitations'&&method==='POST'){const d=await body(request),w=await workspaceFor(user.id,d.workspace_id);await member(w.id,user.id,true);if(w.id.startsWith('ps_'))fail(403,'PERSONAL_SPACE','私人空间仅限本人');const secret=token('zw_invite');await run(db,'INSERT INTO invitations(token_hash,workspace_id,created_by,expires_at,uses,max_uses,created_at) VALUES(?,?,?,?,0,?,?)',await hash(secret),w.id,user.id,now()+7*86400000,Math.min(50,Math.max(1,Number(d.max_uses)||10)),now());return json({code:w.channel_tag+' '+secret,channel_tag:w.channel_tag,expires_at:now()+7*86400000,workspace_name:w.name},201);}
   if(p==='/api/workspaces/join'&&method==='POST'){const d=await body(request);return json(await joinWorkspace(user.id,text(d.code,'邀请码',120)));}
   fail(404,'NOT_FOUND','接口不存在');
  }
- async function joinWorkspace(uid,code){const digest=await hash(code),invite=await one(db,'SELECT * FROM invitations WHERE token_hash=? AND expires_at>? AND uses<max_uses',digest,now());if(!invite)fail(400,'INVITATION_INVALID','邀请码无效、过期或次数已用尽');if(await one(db,'SELECT 1 FROM workspace_members WHERE workspace_id=? AND user_id=?',invite.workspace_id,uid))return {workspace_id:invite.workspace_id};const stamp=now(),claim=id('invite_claim');const result=await db.batch([statement(db,'UPDATE invitations SET uses=uses+1,last_claim_key=? WHERE token_hash=? AND expires_at>? AND uses<max_uses',[claim,digest,stamp]),statement(db,"INSERT INTO workspace_members(workspace_id,user_id,role,created_at) SELECT ?,?,'member',? WHERE EXISTS(SELECT 1 FROM invitations WHERE token_hash=? AND last_claim_key=?)",[invite.workspace_id,uid,stamp,digest,claim]),statement(db,'INSERT INTO conversation_members(conversation_id,principal_id,last_read_seq,created_at) SELECT c.id,?,0,? FROM conversations c WHERE c.disbanded_at IS NULL AND c.id=(SELECT id FROM conversations WHERE workspace_id=? AND kind=\'group\' ORDER BY created_at LIMIT 1) AND EXISTS(SELECT 1 FROM workspace_members WHERE workspace_id=? AND user_id=?)',[uid,stamp,invite.workspace_id,invite.workspace_id,uid]),changeStatement(db,{workspaceId:invite.workspace_id,type:'workspace.member',entityId:uid})]);if(!result[0].meta.changes)fail(409,'INVITATION_EXHAUSTED','邀请码已用尽');return {workspace_id:invite.workspace_id};}
+ async function joinWorkspace(uid,code){
+  const parts=/^(#[0-9]{6})\s+(\S+)$/u.exec(code);
+  if(!parts)fail(400,'CHANNEL_TAG_REQUIRED','请在邀请码前填写 # 和六位频道编号，再输入一个空格。');
+  const digest=await hash(parts[2]),stamp=now();
+  const invite=await one(db,`SELECT i.workspace_id,w.channel_tag FROM invitations i
+    JOIN workspaces w ON w.id=i.workspace_id
+    WHERE i.token_hash=? AND i.expires_at>? AND i.uses<i.max_uses`,digest,stamp);
+  if(!invite)fail(400,'INVITATION_INVALID','邀请码无效、过期或次数已用尽');
+  if(invite.channel_tag!==parts[1])fail(400,'CHANNEL_TAG_MISMATCH','频道编号与邀请码不匹配，请向邀请人核对。');
+  const wid=invite.workspace_id,claim=id('invite_claim');
+  const joined=()=>one(db,'SELECT 1 FROM workspace_members WHERE workspace_id=? AND user_id=?',wid,uid);
+  if(await joined())return {workspace_id:wid};
+  const claimed='EXISTS(SELECT 1 FROM invitations WHERE token_hash=? AND last_claim_key=?)';
+  const result=await db.batch([
+   statement(db,`UPDATE invitations SET uses=uses+1,last_claim_key=? WHERE token_hash=? AND expires_at>? AND uses<max_uses
+    AND NOT EXISTS(SELECT 1 FROM workspace_members WHERE workspace_id=? AND user_id=?)`,[claim,digest,now(),wid,uid]),
+   statement(db,`INSERT INTO workspace_members(workspace_id,user_id,role,created_at) SELECT ?,?,'member',? WHERE ${claimed}`,[wid,uid,stamp,digest,claim]),
+   statement(db,`INSERT OR IGNORE INTO conversation_members(conversation_id,principal_id,last_read_seq,created_at)
+    SELECT c.id,?,0,? FROM conversations c WHERE c.disbanded_at IS NULL AND c.id=(
+      SELECT id FROM conversations WHERE workspace_id=? AND kind='group' ORDER BY created_at,rowid LIMIT 1
+    ) AND ${claimed}`,[uid,stamp,wid,digest,claim]),
+   statement(db,`INSERT INTO changes(id,workspace_id,type,entity_id,created_at) SELECT ?,?,'workspace.member',?,? WHERE ${claimed}`,[claim,wid,uid,stamp,digest,claim])
+  ]);
+  if(!result[0].meta.changes&&!await joined())fail(409,'INVITATION_EXHAUSTED','邀请码已用尽');
+  return {workspace_id:wid};
+ }
  services.joinWorkspace=joinWorkspace;
  async function eventStream(request,user,url){
   const w=await workspaceFor(user.id,url.searchParams.get('workspace_id'));

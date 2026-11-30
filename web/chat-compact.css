@@ -127,3 +127,7 @@
 .chat-group-management .btn{width:100%;color:var(--red)}
 .modal-footer .btn[data-destructive]{background:#b63842;color:white;border-color:transparent}
 @media(hover:none),(max-width:720px){.chat-row-menu{width:34px;height:36px;opacity:1;pointer-events:auto;background:transparent}.app .chat-row-wrap .chat-row{padding-right:44px}.archive-folder{min-height:44px}}
+
+.workspace-name .channel-heading,.channel-copy .channel-heading{display:flex;align-items:baseline;min-width:0}
+.channel-heading .channel-name-text{min-width:0;overflow:hidden;white-space:nowrap;text-overflow:ellipsis}
+.channel-heading .channel-number{flex:none;font-variant-numeric:tabular-nums}

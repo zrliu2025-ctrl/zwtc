@@ -1,3 +1,4 @@
+import {channelLabel} from './channel-label.js';
 const modes={web:['查网页','输入要公开检索的问题…'],search:['查资料','想查哪个项目、问题或文件？'],group:['建群','告诉我群名、成员和要讨论的事…'],discussion:['讨论','你想讨论什么？'],minutes:['会议纪要','整理本群的决定、分歧和下一步'],follow:['跟进','跟进哪件事？由谁负责，何时提醒？'],brief:['今日简报','今天有哪些事需要我处理？']};
 const labels={group:'确认建群',follow:'保存跟进',preference:'保存偏好',post:'确认发回原群'};
 const stamp=n=>{const d=new Date(n);return new Date(d.getTime()-d.getTimezoneOffset()*60000).toISOString().slice(0,16);};
@@ -18,7 +19,7 @@ export function createPetSecretary({root,api,esc,scope,open,setError,refresh,nav
   q('#pet-scope-label').textContent=mode==='web'?'网页检索 · 仅使用本次问题':label||((mode!=='auto'?modes[mode]?.[0]+' · ':'')+(ctx.conversation_id&&here.workspace_id===ctx.workspace_id?here.conversation_name:name));
   q('[data-pet="clear-source"]').hidden=!ctx.conversation_id&&!ref&&mode==='auto';
   if(document.activeElement!==q('#pet-workspace')&&spaces.length){
-   const html=spaces.map(w=>`<option value="${esc(w.id)}"${w.id===ctx.workspace_id?' selected':''}>${esc(w.name)}</option>`).join('');
+   const html=spaces.map(w=>`<option value="${esc(w.id)}"${w.id===ctx.workspace_id?' selected':''}>${esc(channelLabel(w))}</option>`).join('');
    if(q('#pet-workspace').innerHTML!==html)q('#pet-workspace').innerHTML=html;
   }
  }
@@ -62,7 +63,7 @@ export function createPetSecretary({root,api,esc,scope,open,setError,refresh,nav
   else if(key==='mode'){mode=id;menu=false;q('#pet-input').placeholder=modes[id][1];if(['brief','minutes'].includes(id)&&!q('#pet-input').value)q('#pet-input').value=modes[id][1];q('#pet-input').dispatchEvent(new Event('input',{bubbles:true}));q('#pet-input').focus();draw();}
   else if(key==='clear-source'){cleared();detached=true;draw();}
   else if(key==='source'){const m=current?.messages.find(m=>m.id===button.dataset.message),source=m?.sources[Number(button.dataset.index)];if(source)await navigate(source);}
-  else if(key==='settings'){menu=false;settings=true;q('#pet-pref').value=current?.settings.preference||'';q('#pet-brief-time').value=current?.settings.brief_time||'';const saved=current?.settings.brief_workspace;const options=spaces.length?spaces:[{id:context().workspace_id,name:scope().workspace_name}];q('#pet-brief-space').innerHTML=options.map(w=>`<option value="${esc(w.id)}" ${w.id===(saved||context().workspace_id)?'selected':''}>${esc(w.name)}</option>`).join('');followList();draw();}
+  else if(key==='settings'){menu=false;settings=true;q('#pet-pref').value=current?.settings.preference||'';q('#pet-brief-time').value=current?.settings.brief_time||'';const saved=current?.settings.brief_workspace;const options=spaces.length?spaces:[{id:context().workspace_id,name:scope().workspace_name}];q('#pet-brief-space').innerHTML=options.map(w=>`<option value="${esc(w.id)}" ${w.id===(saved||context().workspace_id)?'selected':''}>${esc(channelLabel(w))}</option>`).join('');followList();draw();}
   else if(key==='save-settings'){await api('/api/personal/settings',{method:'POST',body:{preference:q('#pet-pref').value,brief_time:q('#pet-brief-time').value,workspace_id:q('#pet-brief-space').value}});settings=false;await refresh();draw();}
   else if(key==='done'){await api('/api/personal/followups/'+id+'/done',{method:'POST',body:{}});await refresh();followList();}
   else return false;

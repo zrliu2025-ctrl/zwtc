@@ -92,6 +92,13 @@
       "when": 1795677075270,
       "tag": "0012_secretary",
       "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "6",
+      "when": 1795680817301,
+      "tag": "0013_channel_tag",
+      "breakpoints": true
     }
   ]
 }
