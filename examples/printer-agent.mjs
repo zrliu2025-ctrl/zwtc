@@ -1,14 +1,14 @@
-import {readFile,mkdir} from 'node:fs/promises';
+import {mkdir} from 'node:fs/promises';
 import {join} from 'node:path';
-import {AgentClient} from '../sdk/agent.mjs';
+import {printerAgentClient} from '../extensions/printer/windows.mjs';
 import {loadPrinterConfig,createPrinterService,writePrivateJson} from '../extensions/printer/agent.mjs';
 
-const config=loadPrinterConfig(),secret=process.env.ZW_AGENT_TOKEN||String(await readFile(process.env.ZW_AGENT_TOKEN_FILE||'.data/printer-agent.token','utf8')).trim();
-const client=new AgentClient({platformUrl:process.env.ZW_PLATFORM_URL||'http://127.0.0.1:4317',agentToken:secret,sitesServiceToken:process.env.ZW_SITES_SERVICE_TOKEN}),service=createPrinterService({config}),controller=new AbortController();
+const config=loadPrinterConfig(),client=await printerAgentClient();
+const service=createPrinterService({config,client}),controller=new AbortController();
 let monitoring=false,interval;
 async function monitor(){
  if(monitoring||controller.signal.aborted)return;monitoring=true;
- try{const facts=await service.collect({signal:controller.signal}),snapshot=service.resourceSnapshot(facts);await client.request('/api/agent/heartbeat',{},controller.signal);const resources=await client.resources(controller.signal);for(const resource of resources)await client.reportResource(resource.id,snapshot,controller.signal);await writePrivateJson(join(config.stateDirectory,'runtime.json'),{at:new Date().toISOString(),agentRunning:true,deviceStatus:snapshot.status,deviceConnected:!!facts.device,readOnly:true,printingPermitted:false,diagnosticCode:facts.error?.code||null,modelConfigured:!!config.model});console.log('打印机监测：'+snapshot.status+(facts.error?' · '+facts.error.code:''));}
+ try{const facts=await service.collect({signal:controller.signal}),snapshot=service.resourceSnapshot(facts);await client.request('/api/agent/heartbeat',{},controller.signal);const resources=await client.resources(controller.signal);for(const resource of resources)await client.reportResource(resource.id,snapshot,controller.signal);await writePrivateJson(join(config.stateDirectory,'runtime.json'),{at:new Date().toISOString(),agentRunning:true,deviceStatus:snapshot.status,deviceConnected:snapshot.attributes.device_connected,readOnly:true,printingPermitted:false,diagnosticCode:facts.error?.code||null,modelConfigured:!!config.model});console.log('打印机监测：'+snapshot.status+(facts.error?' · '+facts.error.code:''));}
  catch(e){if(!controller.signal.aborted)console.error('打印机监测未完成：'+(e.code||'MONITOR_FAILED'));}finally{monitoring=false;}
 }
 process.once('SIGINT',()=>controller.abort());process.once('SIGTERM',()=>controller.abort());

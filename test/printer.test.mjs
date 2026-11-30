@@ -62,3 +62,52 @@ test('独立打印机 Agent 通过真实平台协议领取任务、回传进度�
  const sent=await api('/api/conversations/'+cid+'/messages',{client_id:'printer-real-protocol',text:'请检查打印机为什么连不上，暂不出纸',calls:[{agent_id:a.agent_id,capability_id:'printer.assist',input:{text:'连接不上'}}]});
  const client=new AgentClient({platformUrl:app.url,agentToken:a.token}),job=await client.poll(),c=await config(t),service=createPrinterService({config:c,adapter:emptyAdapter});await client.execute(job,service.handlers);const task=await api('/api/tasks/'+sent.task_ids[0]);assert.equal(task.status,'completed');assert.equal(task.output.device_status,'unknown');assert.equal(task.output.facts.printingPermitted,false);assert.ok(task.events.some(e=>e.type==='progress'));assert.ok((await api('/api/bootstrap')).conversations[0].messages.some(m=>m.metadata.artifact_task_id===task.id));
 });
+
+test('旧群聊助手经 Windows 回传状态和碳粉，查询失败与网关在线分开处理',async t=>{
+ const calls=[];let broken='',online=true;
+ const server=http.createServer(async(req,res)=>{
+  const chunks=[];for await(const chunk of req)chunks.push(chunk);
+  const body=JSON.parse(Buffer.concat(chunks));
+  calls.push({method:req.method,url:req.url,body,auth:req.headers.authorization});
+  const toner=body.instruction==='查询黑色碳粉余量';
+  res.setHeader('content-type','application/json');
+  if(broken===(toner?'toner':'status')){res.writeHead(503);res.end('{}');return;}
+  res.end(JSON.stringify(toner?{action:'toner',supply:'black_toner',estimated_percent_remaining:0,message:'碳粉剩余 0%。'}
+   :{action:'status',online,printer:'HP test',state:'idle',queued_jobs:0,message:online?'打印机在线，当前状态为空闲。':'打印机离线。'}));
+ });
+ await new Promise(resolve=>server.listen(0,'127.0.0.1',resolve));t.after(()=>new Promise(resolve=>server.close(resolve)));
+ const url='http://127.0.0.1:'+server.address().port;
+ const app=await startServer({port:0,references:false,databasePath:':memory:',
+  servicePresets:JSON.stringify([{url,name:'Windows',category:'device',adapter:'windows-printer',path:'/v1/printer/status',queries:[{name:'碳粉',path:'/v1/printer/toner',keywords:['碳粉']}]}])});
+ t.after(()=>app.close());
+ let cookie='';
+ async function api(path,data){
+  const r=await fetch(app.url+path,{method:'POST',headers:{cookie,'content-type':'application/json','x-zhiwu-client':'web'},body:JSON.stringify(data)});
+  if(r.headers.has('set-cookie'))cookie=r.headers.get('set-cookie').split(';')[0];
+  const value=await r.json();assert.ok(r.ok,JSON.stringify(value));return value;
+ }
+ const {workspace_id}=await api('/api/auth/register',{name:'printer-test',email:'group@example.test',password:'fixture-group-123'});
+ const manifest=JSON.parse(await readFile(new URL('../examples/printer-agent.manifest.json',import.meta.url),'utf8'));
+ const pull=await api('/api/agents',{workspace_id,manifest});
+ const client=new AgentClient({platformUrl:app.url,agentToken:pull.token});
+ await assert.rejects(client.request('/api/agent/printer/read',{reading:'status'}),{code:'PRINTER_BINDING'});
+ await api('/api/service-agents/bind-printer',{agent_id:pull.agent_id,url,api_key:'fixture-only'});
+ await assert.rejects(client.request('/api/agent/printer/read',{reading:'print'}),{code:'PRINTER_READING'});
+ calls.length=0;
+ const c={...await config(t),windows:loadPrinterConfig({PRINTER_WINDOWS_VIA_PLATFORM:'true'}).windows,uri:'ipp://10.0.0.1/ipp/print'};
+ const noNative=new Proxy({},{get(){assert.fail('Windows 模式不应访问服务器本机 IPP');}});
+ const service=createPrinterService({config:c,adapter:noNative,client});
+ const ctx={signal:new AbortController().signal,progress:async()=>{}};
+ const ask=text=>service.handlers['printer.assist']({text},ctx);
+ assert.match((await ask('你能干嘛')).summary,/碳粉余量/);assert.equal(calls.length,0);
+ const first=await ask('打印机什么状态');assert.equal(first.summary,'打印机在线，当前状态为空闲。');
+ assert.deepEqual(calls.map(c=>c.body.instruction),['查询打印机状态']);
+ assert.equal(service.resourceSnapshot(first.facts).attributes.queued_jobs,0);
+ assert.equal((await ask('查碳粉')).summary,'碳粉剩余 0%。');
+ broken='toner';assert.match((await ask('打印机什么状态')).summary,/空闲/);await assert.rejects(ask('查碳粉'),/Windows 打印服务查询失败/);
+ broken='status';assert.equal((await ask('查碳粉')).summary,'碳粉剩余 0%。');await assert.rejects(ask('打印机什么状态'),/Windows 打印服务查询失败/);
+ assert.equal(service.resourceSnapshot(await service.collect()).status,'unknown');
+ broken='';online=false;const offline=service.resourceSnapshot(await service.collect());assert.equal(offline.status,'offline');assert.equal(offline.attributes.device_connected,false);
+ assert.ok(calls.every(c=>c.method==='POST'&&c.url==='/v1/commands'&&c.auth==='Bearer fixture-only'&&Object.keys(c.body).length===1&&['查询打印机状态','查询黑色碳粉余量'].includes(c.body.instruction)));
+ assert.ok(!(await readFile(join(c.stateDirectory,'latest.json'),'utf8')).includes('fixture-only'));
+});

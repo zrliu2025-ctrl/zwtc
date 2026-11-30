@@ -1,19 +1,26 @@
 import {readFile,writeFile,mkdir,rename,chmod} from 'node:fs/promises';
 import {dirname} from 'node:path';
 import {createPrinterAdapter,localPrinterUri} from './native.mjs';
+import {collectWindowsFacts} from './windows.mjs';
 import {createPrinterModel} from './model.mjs';
 
 export function loadPrinterConfig(env=process.env){
  if(env.PRINTER_READ_ONLY&&env.PRINTER_READ_ONLY!=='true')throw new Error('本版打印机 Agent 仅支持只读诊断，不能关闭只读限制');
- return {uri:env.PRINTER_URI||'',deviceFile:env.PRINTER_DEVICE_FILE||'.data/printer-device.json',discoverySeconds:Math.max(2,Math.min(12,Number(env.PRINTER_DISCOVERY_SECONDS)||6)),monitorSeconds:Math.max(30,Number(env.PRINTER_MONITOR_SECONDS)||60),stateDirectory:env.PRINTER_STATE_DIR||'.data/printer-agent',model:env.MODEL_BASE_URL&&env.MODEL_NAME?createPrinterModel({baseUrl:env.MODEL_BASE_URL,model:env.MODEL_NAME,apiKey:env.MODEL_API_KEY,actorAuthorization:env.MODEL_ACTOR_AUTHORIZATION,timeoutMs:Number(env.MODEL_TIMEOUT_MS)||45000}):null};
+ const windows=env.PRINTER_WINDOWS_VIA_PLATFORM==='true';
+ return {windows,uri:env.PRINTER_URI||'',deviceFile:env.PRINTER_DEVICE_FILE||'.data/printer-device.json',discoverySeconds:Math.max(2,Math.min(12,Number(env.PRINTER_DISCOVERY_SECONDS)||6)),monitorSeconds:Math.max(30,Number(env.PRINTER_MONITOR_SECONDS)||60),stateDirectory:env.PRINTER_STATE_DIR||'.data/printer-agent',model:env.MODEL_BASE_URL&&env.MODEL_NAME?createPrinterModel({baseUrl:env.MODEL_BASE_URL,model:env.MODEL_NAME,apiKey:env.MODEL_API_KEY,actorAuthorization:env.MODEL_ACTOR_AUTHORIZATION,timeoutMs:Number(env.MODEL_TIMEOUT_MS)||45000}):null};
 }
 export async function writePrivateJson(path,value){await mkdir(dirname(path),{recursive:true,mode:0o700});const temp=path+'.'+crypto.randomUUID()+'.tmp';await writeFile(temp,JSON.stringify(value,null,2)+'\n',{mode:0o600});await rename(temp,path);await chmod(path,0o600);}
 export async function configuredUri(config){if(config.uri)return localPrinterUri(config.uri);try{return localPrinterUri(JSON.parse(await readFile(config.deviceFile,'utf8')).uri);}catch(e){if(e.code==='ENOENT')return '';throw e;}}
-export function createPrinterService({config,adapter=createPrinterAdapter()}={}){
+export function createPrinterService({config,adapter=createPrinterAdapter(),client}={}){
+ if(config.windows&&!client)throw Error('Windows 查询需要打印助手的平台客户端');
  let collecting=null,last=null;
  async function collect({discover=false,signal}={}){
   if(collecting)return collecting;
   collecting=(async()=>{
+   if(config.windows){
+    const facts=await collectWindowsFacts(client,{discover,signal});
+    await writePrivateJson(config.stateDirectory+'/latest.json',facts);last=facts;return facts;
+   }
    const facts={at:new Date().toISOString(),readOnly:true,printingPermitted:false,targetConfigured:false,targetUri:null,local:await adapter.localStatus(signal),discovery:null,device:null,error:null};
    let uri='';try{uri=await configuredUri(config);}catch(e){facts.error={code:e.code||'DEVICE_CONFIG_INVALID',message:'打印机地址配置无法读取，请检查本地设备配置'};}
    facts.targetConfigured=!!uri;
@@ -30,7 +37,30 @@ export function createPrinterService({config,adapter=createPrinterAdapter()}={})
   })().finally(()=>{collecting=null;});return collecting;
  }
  async function report({text='',discover=false,useModel=false,signal}={}){
-  const facts=await collect({discover,signal});let diagnosis=null,modelError=null;
+  if(config.windows&&/你能干[嘛吗]|你(?:都)?能(?:做|干)什么|有哪些功能|支持哪些操作/.test(text)){
+   const summary='我可以通过 Windows 查询惠普打印机的在线状态、排队任务和黑色碳粉余量。可以问“打印机什么状态？”或“碳粉还剩多少？”';
+   return {content:summary,summary,device_status:'unknown',model_used:false,model:null,facts:{readOnly:true,printingPermitted:false},model_error:null};
+  }
+  const askToner=/碳粉|墨粉|墨量|硒鼓|耗材|余量|toner/i.test(text);
+  const diagnostic=/诊断|分析|为什么|原因|故障|解释/.test(text);
+  // A simple chat query must not wait for an unrelated device operation.
+  const singleRead=config.windows&&text&&!discover&&!diagnostic;
+  const facts=singleRead?await collectWindowsFacts(client,{signal,reading:askToner?'toner':'status'}):await collect({discover,signal});
+  let diagnosis=null,modelError=null;
+  if(facts.windows){
+   const failure=askToner?facts.windows.tonerError:facts.error;
+   if(failure)throw Error(failure.message);
+   const summary=askToner?facts.windows.toner:facts.windows.status;
+   const details=[summary];
+   if(!askToner&&facts.device?.queuedJobs!=null)details.push('排队任务：'+facts.device.queuedJobs+' 个。');
+   if(!askToner&&facts.windows.toner)details.push(facts.windows.toner);
+   if(discover&&facts.device?.model)details.push('Windows 已绑定的设备：'+facts.device.model);
+   if(useModel&&config.model&&diagnostic){
+    try{diagnosis=await config.model.diagnose(text,facts,signal);details.push(diagnosis.summary,...(diagnosis.next_steps||[]));}
+    catch(e){if(signal?.aborted)throw e;modelError={code:e.code||'MODEL_FAILED',message:'模型解读暂不可用'};}
+   }
+   return {content:details.join('\n'),summary,device_status:facts.device?.status||'unknown',model_used:!!diagnosis,model:diagnosis?.model||null,facts,model_error:modelError};
+  }
   if(useModel&&config.model){try{diagnosis=await config.model.diagnose(text,facts,signal);}catch(e){if(signal?.aborted)throw e;modelError={code:e.code||'MODEL_FAILED',message:e.message};}}
   const deviceStatus=facts.device?.status||(facts.targetConfigured?'offline':'unknown'),summary=facts.error?.message||(facts.device?'打印机状态已读取':'尚未取得设备状态');
   const lines=[summary,'','**实测结果**',`- 系统打印服务：${facts.local.schedulerRunning?'运行中':'未确认可用'}`,`- 本机已添加打印队列：${facts.local.queues.length} 个`];
@@ -49,10 +79,10 @@ export function createPrinterService({config,adapter=createPrinterAdapter()}={})
   return {content:lines.join('\n'),summary:summary.slice(0,300),device_status:deviceStatus,model_used:!!diagnosis,model:diagnosis?.model||null,facts,model_error:modelError};
  }
  const handlers={
-  'printer.assist':async(input,ctx)=>{await ctx.progress({percent:10,message:'正在读取 Mac 打印服务与局域网设备状态'});const result=await report({text:input.text,discover:/发现|查找|搜索|找不到|连不上|连接不上/.test(input.text),useModel:true,signal:ctx.signal});await ctx.progress({percent:95,message:result.facts.device?'已读取真实设备状态':'诊断完成，尚未定位到可连接的打印机'});return result;},
+  'printer.assist':async(input,ctx)=>{await ctx.progress({percent:10,message:config.windows?'正在通过 Windows 查询打印机':'正在读取本机打印服务与局域网设备状态'});const result=await report({text:input.text,discover:/发现|查找|搜索|找不到|连不上|连接不上/.test(input.text),useModel:true,signal:ctx.signal});await ctx.progress({percent:95,message:result.facts.device?'已读取真实设备状态':'诊断完成，尚未定位到可连接的打印机'});return result;},
   'printer.status':async(input,ctx)=>{await ctx.progress({percent:10,message:'正在读取打印机、耗材和本地队列状态'});return report({signal:ctx.signal});},
-  'printer.discover':async(input,ctx)=>{await ctx.progress({percent:10,message:'正在发现局域网内广播的打印机，不扫描整个网段'});return report({discover:true,signal:ctx.signal});}
+  'printer.discover':async(input,ctx)=>{await ctx.progress({percent:10,message:config.windows?'正在查询 Windows 已绑定的设备':'正在发现局域网内广播的打印机，不扫描整个网段'});return report({discover:true,signal:ctx.signal});}
  };
- function resourceSnapshot(facts){return {status:facts.device?.status||(facts.targetConfigured?'offline':'unknown'),attributes:{read_only:true,printing_permitted:false,device_connected:!!facts.device,model:facts.device?.model||null,state:facts.device?.state||'unknown',accepting_jobs:facts.device?.acceptingJobs??null,queued_jobs:facts.device?.queuedJobs??null,supplies:facts.device?.supplies||[],supplies_reported:facts.device?.suppliesReported||false,diagnostic_code:facts.error?.code||null,local_queue_count:facts.local?.queues.length||0}};}
+ function resourceSnapshot(facts){return {status:facts.device?.status||(facts.targetConfigured&&!facts.windows?'offline':'unknown'),attributes:{read_only:true,printing_permitted:false,device_connected:!!facts.device&&facts.device.reachable!==false,model:facts.device?.model||null,state:facts.device?.state||'unknown',accepting_jobs:facts.device?.acceptingJobs??null,queued_jobs:facts.device?.queuedJobs??null,supplies:facts.device?.supplies||[],supplies_reported:facts.device?.suppliesReported||false,diagnostic_code:facts.error?.code||null,local_queue_count:facts.local?.queues.length??null}};}
  return {collect,report,handlers,resourceSnapshot,get last(){return last;}};
 }

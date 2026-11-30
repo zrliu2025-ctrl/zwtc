@@ -72,14 +72,19 @@ const printerReads=new Map([
  ['/v1/printer/status',{action:'status',instruction:'查询打印机状态'}],
  ['/v1/printer/toner',{action:'toner',instruction:'查询黑色碳粉余量'}]
 ]);
+export async function readWindowsPrinterCommand(config,path,signal){
+ const command=printerReads.get(path);
+ if(!command)fail(400,'SERVICE_PATH','仅支持打印状态和碳粉查询。');
+ const {status,data}=await readServiceJson(config,'/v1/commands',signal,{instruction:command.instruction});
+ if(status!==200||data?.error||data?.ok===false||data?.success===false||data?.action!==command.action||typeof data.message!=='string'||!data.message.trim()){
+  fail(502,'SERVICE_RESPONSE','打印服务没有返回与本次查询匹配的结果。');
+ }
+ return data;
+}
 export async function read(config,path,signal){
  try{
-  const command=config.preset?.adapter==='windows-printer'&&printerReads.get(path);
-  if(command){
-   const {status,data}=await readServiceJson(config,'/v1/commands',signal,{instruction:command.instruction});
-   if(status!==200||data?.error||data?.ok===false||data?.success===false||data?.action!==command.action||typeof data.message!=='string'||!data.message.trim()){
-    fail(502,'SERVICE_RESPONSE','打印服务没有返回与本次查询匹配的结果。');
-   }
+  if(config.preset?.adapter==='windows-printer'&&printerReads.has(path)){
+   const data=await readWindowsPrinterCommand(config,path,signal);
    return data.message.trim();
   }
   const {data}=await readServiceJson(config,path,signal);

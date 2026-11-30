@@ -1,6 +1,6 @@
 import {body,fail,json,now,one,statement,text} from '../../core/util.mjs';
 import {masterKey,encryptSecret,decryptSecret} from '../managed-llm/crypto.mjs';
-import {discoverOperations,queryName,read,readPath,renderReply,renderResult,serviceCatalog} from './connector.mjs';
+import {discoverOperations,queryName,read,readPath,readWindowsPrinterCommand,renderReply,renderResult,serviceCatalog} from './connector.mjs';
 
 const prefix='/api/service-agents';
 function manifest(name,category){
@@ -32,6 +32,20 @@ export function serviceAgents(databasePath,rawPresets,openCredentials){
   if(req.method==='GET'&&/^agt_[a-zA-Z0-9]+$/.test(action)){
    const r=await owned(s,uid,action);
    return json({queries:JSON.parse(r.read_rules),name:r.name,url:r.base_url,path:r.read_path,query_param:r.query_param,has_token:!!r.token_enc,verified_at:r.verified_at});
+  }
+  if(action==='bind-printer'&&req.method==='POST'){
+   const d=await body(req);
+   const agent=await one(s.db,"SELECT id,workspace_id FROM agents WHERE id=? AND owner_id=? AND runtime='pull' AND agent_key='device.hp-office-printer'",d.agent_id,uid);
+   if(!agent)fail(404,'PRINTER_AGENT','找不到可管理的惠普打印机助手');
+   await s.member(agent.workspace_id,uid);
+   const config=configuration(d,null);
+   const path='/v1/printer/status';
+   const rules=config.preset?.queries.filter(rule=>rule.path==='/v1/printer/toner');
+   if(config.preset?.adapter!=='windows-printer'||config.preset.path!==path||!rules?.length||!config.api_key)fail(400,'PRINTER_BINDING','请选择包含状态和碳粉查询的 Windows 打印服务，并提供令牌');
+   await read(config,path,req.signal);await read(config,'/v1/printer/toner',req.signal);
+   const result=await s.db.batch([statement(s.db,'INSERT INTO agent_service_connections(agent_id,base_url,read_path,query_param,read_rules,token_enc,verified_at) VALUES(?,?,?,?,?,?,?) ON CONFLICT(agent_id) DO NOTHING',[agent.id,config.base_url,path,'',JSON.stringify(rules),encryptSecret(config.api_key,key),now()])]);
+   if(!result[0].meta.changes)fail(409,'SERVICE_CONFLICT','该助手已有绑定，请管理现有连接。');
+   return json({agent_id:agent.id},201);
   }
   if(req.method!=='POST'||!['discover','verify','connect'].includes(action))fail(404,'SERVICE_ROUTE','服务接入接口不存在');
   const d=await body(req),row=d.agent_id?await owned(s,uid,d.agent_id):null,w=await s.workspaceFor(uid,row?.workspace_id||d.workspace_id);
@@ -81,5 +95,30 @@ export function serviceAgents(databasePath,rawPresets,openCredentials){
   const message=renderReply(value,config);
   return {message,content:message};
  }
- return {route,execute};
+ async function printerReading(s,agent,reading,signal){
+  if(reading!=='status'&&reading!=='toner')fail(400,'PRINTER_READING','仅支持状态和碳粉查询');
+  if(agent.runtime!=='pull'||agent.agent_key!=='device.hp-office-printer')fail(403,'PRINTER_BINDING','此助手未绑定 Windows 打印服务');
+  const row=await one(s.db,'SELECT * FROM agent_service_connections WHERE agent_id=?',agent.id);
+  if(!row)fail(403,'PRINTER_BINDING','此助手未绑定 Windows 打印服务');
+  const target=catalog.resolve(row.base_url);
+  const path='/v1/printer/'+reading;
+  if(target.preset?.adapter!=='windows-printer'||row.read_path!=='/v1/printer/status'||row.query_param||
+     (reading==='toner'&&!JSON.parse(row.read_rules).some(rule=>rule.path===path))){
+   fail(403,'PRINTER_BINDING','该连接未向此助手开放所选查询');
+  }
+  const config={...target,api_key:decryptSecret(row.token_enc,key)};
+  let data;
+  try{data=await readWindowsPrinterCommand(config,path,signal);}
+  catch(error){
+   if(signal?.aborted)throw error;
+   fail(502,'PRINTER_UPSTREAM','Windows 打印服务未返回有效的'+(reading==='status'?'状态':'碳粉')+'读数');
+  }
+  const safe=value=>renderResult(value,config.api_key);
+  const reply={action:reading,message:safe(data.message)};
+  if(reading==='toner')return {...reply,supply:data.supply==='black_toner'?'black_toner':null,estimated_percent_remaining:Number.isFinite(data.estimated_percent_remaining)?data.estimated_percent_remaining:null};
+  return {...reply,printer:typeof data.printer==='string'?safe(data.printer):null,online:typeof data.online==='boolean'?data.online:null,
+   state:['idle','processing','stopped'].includes(data.state)?data.state:'unknown',accepting_jobs:typeof data.accepting_jobs==='boolean'?data.accepting_jobs:null,
+   queued_jobs:Number.isSafeInteger(data.queued_jobs)?data.queued_jobs:null,reasons:Array.isArray(data.reasons)?data.reasons.filter(v=>typeof v==='string').slice(0,24).map(safe):[]};
+ }
+ return {route,execute,printerReading};
 }
