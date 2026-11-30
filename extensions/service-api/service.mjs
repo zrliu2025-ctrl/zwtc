@@ -72,6 +72,10 @@ export function serviceAgents(databasePath,rawPresets,openCredentials){
   const config={...catalog.resolve(row.base_url),api_key:decryptSecret(row.token_enc,key)};
   const question=String(job.input.text||'').toLowerCase();
   const rule=JSON.parse(row.read_rules).find(r=>r.keywords.some(word=>question.includes(word)));
+  if(!rule&&config.preset?.adapter==='windows-printer'&&row.read_path==='/v1/printer/status'&&!row.query_param&&!/状态|在线|离线|空闲|忙|队列|排队|就绪|可用|能.*打印|能用|怎么样|status|online|queue/i.test(question)){
+   const message='当前支持查询打印机状态和黑色碳粉余量。可以问“打印机在线吗？”或“碳粉还剩多少？”';
+   return {message,content:message};
+  }
   const path=rule?readPath(rule.path):pathWithQuery(readPath(row.read_path),queryName(row.query_param),job.input.text);
   const value=await read(config,path,signal);
   const message=renderReply(value,config);

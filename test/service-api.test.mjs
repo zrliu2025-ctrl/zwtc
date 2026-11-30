@@ -89,3 +89,62 @@ test('直接粘贴完整接口或主机地址，保留预设前缀和只读查�
  assert.equal(serviceAddress('https://reports.example.test/v2/openapi.json',[]).url,'https://reports.example.test/v2');
  assert.throws(()=>serviceAddress('https://reports.example.test/status?token=example',[]));
 });
+
+test('Windows 打印机只接收两条固定查询指令并向原对话返回对应的回执',async t=>{
+ const calls=[];
+ let mismatch=false;
+ const windows=http.createServer(async(req,res)=>{
+  const chunks=[];
+  for await(const chunk of req)chunks.push(chunk);
+  const body=JSON.parse(Buffer.concat(chunks).toString()||'{}');
+  calls.push({method:req.method,path:req.url,body,auth:req.headers.authorization});
+  const action=body.instruction==='查询打印机状态'?'status':'toner';
+  res.setHeader('Content-Type','application/json');
+  res.end(JSON.stringify({action:mismatch?'print':action,message:action==='status'?'设备已就绪':'剩余 0%'}));
+ });
+ await new Promise(resolve=>windows.listen(0,'127.0.0.1',resolve));
+ t.after(()=>new Promise(resolve=>windows.close(resolve)));
+ const url='http://127.0.0.1:'+windows.address().port;
+ const preset={name:'Windows 打印机',category:'device',adapter:'windows-printer',url,path:'/v1/printer/status',
+  queries:[{name:'耗材',path:'/v1/printer/toner',keywords:['碳粉','耗材']}]};
+ const app=await startServer({port:0,databasePath:':memory:',references:false,servicePresets:JSON.stringify([preset])});
+ t.after(()=>app.close());
+ let cookie='';
+ async function api(path,body,expected){
+  const response=await fetch(app.url+path,{method:body?'POST':'GET',headers:{cookie,'content-type':'application/json','x-zhiwu-client':'web'},body:body&&JSON.stringify(body)});
+  if(response.headers.has('set-cookie'))cookie=response.headers.get('set-cookie').split(';')[0];
+  const value=await response.json();
+  if(expected)assert.equal(response.status,expected);else assert.ok(response.ok,JSON.stringify(value));
+  return value;
+ }
+ await api('/api/auth/register',{name:'联调',email:'printer@example.test',password:'Printer-service-test-123'});
+ const {workspace}=await api('/api/bootstrap');
+ const {presets}=await api('/api/service-agents/presets?workspace_id='+workspace.id);
+ const address=serviceAddress(url+'/v1/commands',presets);
+ assert.equal(address.path,preset.path);
+ assert.throws(()=>serviceAddress(url+'/v1/commands?q=anything',presets));
+ const config={workspace_id:workspace.id,url,name:preset.name,path:address.path,api_key:'printer-test-token'};
+ mismatch=true;
+ assert.equal((await api('/api/service-agents/verify',config,502)).error.code,'SERVICE_RESPONSE');
+ mismatch=false;
+ const {agent_id}=await api('/api/service-agents/connect',config);
+ const {id:cid}=await api('/api/conversations',{workspace_id:workspace.id,kind:'direct',name:'查询',members:[agent_id]});
+ const ask=async(text)=>{
+  const {task_ids}=await api('/api/conversations/'+cid+'/messages',{text,client_id:crypto.randomUUID(),calls:[{agent_id,input:{text}}]});
+  for(let i=0;i<100;i++){
+   const task=await api('/api/tasks/'+task_ids[0]);
+   if(task.status==='completed')return task.output.message;
+   assert.notEqual(task.status,'failed');
+   await new Promise(resolve=>setTimeout(resolve,40));
+  }
+  assert.fail('聊天任务超时');
+ };
+ const before=calls.length;
+ assert.equal(await ask('请查查现在的状态'), '设备已就绪');
+ assert.equal(await ask('耗材还剩多少，附件路径是 secret.pdf？'), '剩余 0%');
+ assert.match(await ask('帮我打印附件'),/当前支持查询/);
+ assert.deepEqual(calls.slice(before).map(c=>c.body),[{instruction:'查询打印机状态'},{instruction:'查询黑色碳粉余量'}]);
+ assert.ok(calls.every(c=>c.method==='POST'&&c.path==='/v1/commands'&&c.auth==='Bearer printer-test-token'));
+ const chat=(await api('/api/bootstrap')).conversations.find(c=>c.id===cid);
+ assert.ok(chat.messages.some(m=>m.sender_id===agent_id&&m.text==='剩余 0%'));
+});

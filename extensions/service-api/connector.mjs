@@ -30,7 +30,11 @@ export function serviceCatalog(raw='[]'){
  let config;
  try{config=JSON.parse(raw||'[]');}catch{throw Error('ZW_SERVICE_PRESETS 应为 JSON 数组');}
  if(!Array.isArray(config))throw Error('ZW_SERVICE_PRESETS 应为 JSON 数组');
- const presets=config.map(item=>({name:text(item.name,'服务名称',32),url:canonical(item.url),category:item.category==='device'?'device':'business',path:item.path?readPath(item.path):'',queries:readRules(item.queries)}));
+ const presets=config.map(item=>({
+  name:text(item.name,'服务名称',32),url:canonical(item.url),category:item.category==='device'?'device':'business',
+  path:item.path?readPath(item.path):'',queries:readRules(item.queries),
+  ...(item.category==='device'&&item.adapter==='windows-printer'?{adapter:'windows-printer'}:{})
+ }));
  return {presets,resolve(value){
   const base=canonical(value),preset=presets.find(x=>x.url===base);
   const deployment=preset?'intranet':'cloud';
@@ -63,8 +67,21 @@ export function discoverOperations(doc){
  return choices.slice(0,80);
 }
 const errorText={AUTH:'服务可达，需要有效的服务专用 Bearer Token。',NOT_FOUND:'未找到该接口，请核对只读路径。',REDIRECT:'服务返回了重定向，请填写最终服务地址。',TIMEOUT:'服务响应超时，请检查网络后重试。',INVALID_RESPONSE:'接口需要返回 JSON，请核对所选路径。',RATE_LIMIT:'服务请求过于频繁，请稍后重试。'};
+// Only these fixed instructions can be sent to the printer's mixed read/write endpoint.
+const printerReads=new Map([
+ ['/v1/printer/status',{action:'status',instruction:'查询打印机状态'}],
+ ['/v1/printer/toner',{action:'toner',instruction:'查询黑色碳粉余量'}]
+]);
 export async function read(config,path,signal){
  try{
+  const command=config.preset?.adapter==='windows-printer'&&printerReads.get(path);
+  if(command){
+   const {status,data}=await readServiceJson(config,'/v1/commands',signal,{instruction:command.instruction});
+   if(status!==200||data?.error||data?.ok===false||data?.success===false||data?.action!==command.action||typeof data.message!=='string'||!data.message.trim()){
+    fail(502,'SERVICE_RESPONSE','打印服务没有返回与本次查询匹配的结果。');
+   }
+   return data.message.trim();
+  }
   const {data}=await readServiceJson(config,path,signal);
   if(data===null||data===undefined||typeof data==='object'&&!Array.isArray(data)&&(data.error||data.success===false||data.ok===false&&typeof data.message==='string'))fail(502,'SERVICE_RESPONSE','服务返回了业务错误，未取得可验证的结果。');
   return data;

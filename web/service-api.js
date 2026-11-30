@@ -15,6 +15,10 @@ export function serviceAddress(raw,presets){
  const endpoint=u.origin+u.pathname.replace(/\/+$/,'');
  const preset=[...presets].sort((a,b)=>b.url.length-a.url.length).find(p=>endpoint===p.url||endpoint.startsWith(p.url+'/'));
  let base=preset?.url||u.origin, path=endpoint.slice(base.length);
+ if(preset?.adapter==='windows-printer'&&path==='/v1/commands'){
+  if(params.length)throw Error('请粘贴不带查询参数的打印机指令地址。');
+  path=preset.path||'/v1/printer/status';
+ }
  if(path.endsWith('/openapi.json')){base+=path.slice(0,-'/openapi.json'.length);path='';}
  return {url:base,path:path||preset?.path||(params.length?'/':''),param:params[0]?.[0]||'',sample:params[0]?.[1]||'',name:preset?.name||u.hostname.slice(0,27)+' 服务'};
 }
