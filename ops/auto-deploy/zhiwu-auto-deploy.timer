@@ -1,0 +1,11 @@
+[Unit]
+Description=Poll GitHub main for the Zhiwu team deployment
+
+[Timer]
+OnBootSec=1min
+OnUnitInactiveSec=1min
+AccuracySec=2s
+Unit=zhiwu-auto-deploy.service
+
+[Install]
+WantedBy=timers.target

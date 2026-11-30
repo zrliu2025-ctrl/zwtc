@@ -1,0 +1,10 @@
+[Unit]
+Description=Check GitHub main and deploy the Zhiwu team application
+
+[Service]
+Type=oneshot
+WorkingDirectory=%h/zhiwu-team
+ExecStart=/usr/bin/python3 %h/zhiwu-team/auto-deploy.py
+Environment=GIT_TERMINAL_PROMPT=0
+TimeoutStartSec=infinity
+UMask=0077
