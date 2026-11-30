@@ -19,14 +19,14 @@ export function studioUI({api,esc,btn,icon,shell,getState,openModal,render,refre
  const active=m=>getState().ui.modal===m;
  const path=m=>'sessions/'+m.draft.id;
  const actionBtn=(label,key,attrs='')=>btn(label,'studio-'+key,attrs);
- function resetInput(m){Object.assign(m,{note:'',test:'',cases:[],result:null,tab:'define',advanced:null,error:'',pendingMessage:null,refineCase:null,originalScope:null,basics:null,reviewed:false,pane:'chat',share:false,team:false,approval:false});}
+ function resetInput(m){Object.assign(m,{note:'',test:'',cases:[],result:null,tab:'basics',advanced:null,error:'',pendingMessage:null,refineCase:null,originalScope:null,basics:null,reviewed:false,pane:'chat',share:false,team:false,approval:false});}
  async function load(m,id,template){
   resetInput(m);
   const state=id?await api(base+'sessions/'+id):await post('sessions',{workspace_id:m.wid,from_template_id:template});
   Object.assign(m,state);if(state.editing_agent_id){const a=getState().S.agents.find(a=>a.id===state.editing_agent_id);m.originalScope=a?.scope;m.team=a?.scope==='team';m.share=!!a?.sharedTemplate;}
  }
  async function open(editId){
-  const {S}=getState();openModal('studio',{wid:S.workspace.id,busy:true,sessions:[],templates:[],tab:'define'});
+  const {S}=getState();openModal('studio',{wid:S.workspace.id,busy:true,sessions:[],templates:[],tab:'basics'});
   const m=getState().ui.modal;
   try{const q='?workspace_id='+encodeURIComponent(m.wid);
    const [drafts,library]=await Promise.all([api(base+'sessions'+q),api(base+'templates'+q)]);
@@ -65,7 +65,8 @@ export function studioUI({api,esc,btn,icon,shell,getState,openModal,render,refre
   return shell('高级连接器',`<div class="studio-connect"><p>当前使用${m.info.custom_model?'自定义模型':'平台默认模型'}。</p>${m.isDevice?`<label>读取已接入设备的上报状态<select id="studio-device"><option value="">使用虚拟设备</option>${opts}</select></label>${actionBtn('保存设备绑定','bind-device')}`:''}
   <details id="studio-byok" ${m.info.supports_custom_model?'':'hidden'}><summary>绑定自定义模型</summary><label>接口地址<input data-studio="url" id="studio-url" value="${esc(m.url||'')}" placeholder="https://…/v1"></label><label>模型名称<input data-studio="model" id="studio-model" value="${esc(m.model||'')}"></label><label>接口协议<select data-studio="wire" id="studio-wire"><option value="responses">Responses</option><option value="chat_completions" ${m.wire==='chat_completions'?'selected':''}>Chat Completions</option></select></label><label>API Key<input data-studio="key" type="password" autocomplete="off" value="${esc(m.key||'')}"></label><label>额外授权头（可选）<input type="password" data-studio="actor" value="${esc(m.actor||'')}" placeholder="x-openai-actor-authorization"></label>${actionBtn('测试并保存连接','bind-model',m.busy?'disabled':'')}</details>${m.info.custom_model?actionBtn('恢复平台默认模型','default-model'):''}</div>${m.error?`<p class="form-error">${esc(m.error)}</p>`:''}`,btn('完成','close-modal'));
  }
- function input(el){const key=el.dataset.studio,m=getState().ui.modal;if(el.dataset.basic&&m?.type==='studio'){(m.basics??={})[el.dataset.basic]=el.value;return true;}if(!key||!m)return false;m[key]=el.type==='checkbox'?el.checked:el.value;return true;}
+ function input(el){const key=el.dataset.studio,m=getState().ui.modal;if(el.dataset.basic&&m?.type==='studio'){(m.basics??={})[el.dataset.basic]=el.value;
+   const status=document.querySelector('.studio-status');if(status)status.textContent='基础信息待保存';return true;}if(!key||!m)return false;m[key]=el.type==='checkbox'?el.checked:el.value;return true;}
  async function file(el){
   if(el.id!=='studio-file')return false;const m=getState().ui.modal,doc=el.files?.[0];if(!doc||!m)return true;
   try{const content=await readDocument(doc);if(!content)throw Error('没有可提取的文字，可粘贴说明书片段。');m.note=((m.note||'')+'\n参考材料（'+doc.name+'，导入文字摘录）\n'+content).trim().slice(0,10000);m.error='';}catch(e){m.error=e.message;}if(active(m))render();return true;
@@ -82,10 +83,11 @@ export function studioUI({api,esc,btn,icon,shell,getState,openModal,render,refre
   if(op==='pane'){m.pane=d.pane;render();return true;}
   if(op==='example'){m.note=d.text;render();document.getElementById('studio-note')?.focus();return true;}
   if(op==='refine'||op==='unquote'){m.tab='define';m.pane='chat';m.refineCase=op==='refine'?m.caseLabel:null;render();document.getElementById('studio-note')?.focus();return true;}
+  const previousTab=m.tab;
   m.error='';m.busy=true;m.progress='';
   try{
-   if(m.basics)await saveBasics(m);
-   if(op==='save-basics'){document.getElementById('studio-basics')?.removeAttribute('open');return true;}
+   if(m.basics){render();await saveBasics(m);}
+   if(op==='save-basics')return true;
    if(['bind-model','bind-device','default-model'].includes(op)){
     const route='sessions/'+m.id+'/connection';
     if(op==='bind-device')await post(route,{kind:'device',device_id:document.getElementById('studio-device').value});
@@ -112,7 +114,7 @@ export function studioUI({api,esc,btn,icon,shell,getState,openModal,render,refre
    }else if(op==='patch'){
     const patch=JSON.parse(document.getElementById('studio-config').value);Object.assign(m,await post(path(m)+'/draft',{revision:m.revision,patch}));invalidateTest(m);m.reviewed=true;
    }else if(op==='identity'){m.tab='identity';m.reviewed=true;}
-   else if(op==='define'){m.tab='define';}
+   else if(op==='basics'||op==='define'){m.tab=op;}
    else if(op==='fit'||op==='cases'){if(!m.reviewed||m.readiness_score!==100)return true;m.tab='fit';if(!m.cases.length){render();m.cases=(await post(path(m)+'/fitting-room/cases',{revision:m.revision})).cases;}}
    else if(op==='run'||op==='case'){
     const c=op==='case'?m.cases[Number(d.index)]:null,txt=c?.input||m.test?.trim();if(!txt)throw Error('输入一句话或点选模拟事件。');
@@ -126,7 +128,7 @@ export function studioUI({api,esc,btn,icon,shell,getState,openModal,render,refre
     render();const done=await post(path(m)+'/publish',{revision:m.revision,share_as_template:!!m.share,scope:m.team?'team':m.originalScope==='groups'?undefined:'private'});m.published=true;m.publishedId=done.agent_id;m.team=done.scope==='team';m.originalScope=done.scope;m.shared=done.shared;await refresh();
    }
   }catch(e){m.error=e instanceof SyntaxError?'底层配置格式有误，请检查后再保存。':e.message;}
-  finally{m.pendingMessage=null;m.busy=false;if(active(m))render();}return true;
+  finally{m.pendingMessage=null;m.busy=false;if(active(m)){if(previousTab!==m.tab)getState().ui.resetModalScroll=true;render();}}return true;
  }
  return {open,paint,connectionView,action,input,file};
 }
