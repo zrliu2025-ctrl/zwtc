@@ -40,3 +40,8 @@
 .svc-result{margin-top:14px}.svc-result strong{color:#287653;font-size:13px}
 .svc-result pre{white-space:pre-wrap;overflow-wrap:anywhere;max-height:170px;overflow:auto;background:var(--bg,#f3f5f8);padding:10px;border-radius:8px}
 @media(max-width:650px){.page-heading:has(.svc-entry){flex-wrap:wrap;gap:8px}}
+
+.svc-quick-intro{display:flex;align-items:center;gap:12px;margin:0 0 16px}
+.svc-quick-intro img{width:42px;height:42px;object-fit:contain}.svc-quick-intro p{font-size:13px;color:var(--secondary);margin:0;line-height:1.65}
+.svc-fields details summary{font-size:12px;color:var(--secondary);cursor:pointer}
+.svc-fields details .form-field{margin-top:10px}.svc-presets .btn{height:28px;font-size:12px}

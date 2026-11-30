@@ -1,6 +1,6 @@
-# 智物裁缝工坊
+# 智物 Agent 创建与服务接入
 
-打开「Agent → 注册 Agent」。在对话里描述一个分身，右侧随对话展示身份、工作步骤、触发时机与审批边界。工坊自动保存草稿。再次打开可以续聊，也可以在「草稿与同款广场」选用当前频道共享的同款。
+「Agent」页提供「创建 Agent」和「接入已有服务」两个入口。创建时可与小智对话，将能力卡加入草稿，或打开「名称与权限」直接编辑基础信息。桌面并排显示对话和卡片库，手机通过页签切换。可从「草稿与模板」继续编辑或复用频道模板。
 
 ## 本机启动
 
@@ -18,10 +18,10 @@ Node 在 `.env` 或服务环境变量中读取配置。Worker 通过环境绑定
 
 ## 验收一次发布
 
-1. 注册入口选择「做专业领域专家」，告诉小智“帮实验室做中英翻译，邮件、问题都只返回译文”。继续说明只在被叫到时处理当条消息，以及采购或对外发送需要确认。
-2. 在「能力简历」展开办事步骤。在「试衣间」输入“明天下午三点开会，可以吗？”，核对回复是一句英文问句。展开执行轨迹，查看实际选中的技能。
-3. 点击「哪里不合适？告诉小智」，提出“保留项目编号，英文用商务语气”。旧测试随草稿版本失效。用相同原文重新测试。
-4. 点击「正式发布」。需要复用时勾选共享。共享内容仅进入当前频道，投影会重建公共身份，移除私有设备资料、凭证、联系人及原始对话，保留可复用的步骤、触发器与审批规则。新用户在广场选择「穿同款」会获得独立草稿。
+1. 选择「中英翻译」卡片，或告诉小智“帮实验室做中英翻译，邮件、问题都只返回译文”。在「名称与权限」中设定名称和审批规则。
+2. 打开「确认身份卡」核对用途、能力、工具、触发时机与执行权限。按需要设置频道可见范围和模板共享。
+3. 点击「开始测试」，输入“明天下午三点开会，可以吗？”，检查译文与执行轨迹。通过「引用这次测试，和小智调整」补充术语或语气要求，再次核对并测试新版本。
+4. 点击「发布 Agent」。共享模板会删除私有设备资料、凭证、联系人和原始对话，保留可复用的步骤、触发器和审批规则。
 5. 在成功页进入单聊，或邀请分身加入群聊，再发一条原文。正式任务通过原有的租约、审批和群聊回传机制执行。
 6. 验收设备场景可创建虚拟打印机，设定“碳粉低于 10% 提醒，采购耗材须审批”。分别测试 4% 的事件、直接购买耗材，再把阈值调至 3% 并重放事件。沙盒的同意、拒绝和读数仅作用于这次演练。
 7. 已发布分身的「高级连接器」可绑定已接入的设备 Agent，读取资源台账最后一次上报的状态，并受当前会话可见范围限制。可通过「资源 → 自动化规则」指定分身、目标群聊及定时或设备事件来源。物理执行取决于连接器已实现的动作。当前设备连接器提供状态读取，采购和设备写操作会保留人工办理边界。
@@ -32,22 +32,22 @@ Node 在 `.env` 或服务环境变量中读取配置。Worker 通过环境绑定
 
 | 位置 | 职责 |
 | --- | --- |
-| `web/agent-studio.js`、`web/agent-studio.css`、`web/app.js`、`web/index.html` | 工坊会话、预览、沙盒、同款广场、发布和可选连接器。旧配置窗继续服务已有 Agent 的维护。 |
+| `web/agent-studio.js`、`web/studio-view.js`、`web/agent-studio.css`、`web/app.js`、`web/index.html` | 定制对话、身份卡、测试、频道模板、发布和可选连接器。旧配置窗继续服务已有 Agent 的维护。 |
 | `extensions/agent-studio/blueprint.mjs` | 草稿字段白名单、增量补丁校验、完整度、注册清单映射与共享投影。 |
-| `extensions/agent-studio/harness.mjs`、`mock.mjs` | 裁缝、用例生成、按需加载 SOP、动作分级和回复生成，以及显式离线演练。 |
+| `extensions/agent-studio/harness.mjs`、`mock.mjs` | 对话配置、用例生成、按需加载 SOP、动作分级和回复生成，以及显式离线演练。 |
 | `extensions/agent-studio/gateway.mjs`、`wire.mjs`、`environment.mjs` | 平台模型参数、两种 OpenAI 兼容协议的指定函数调用、服务端配置。 |
-| `extensions/agent-studio/service.mjs` | 草稿与版本、会话访问、已测试版本的原子发布、同款、Node 连接器。 |
+| `extensions/agent-studio/service.mjs` | 草稿与版本、会话访问、已测试版本的原子发布、共享模板、Node 连接器。 |
 | `core/platform.mjs`、`server/node.mjs`、`server/worker.mjs`、`extensions/managed-llm/{runtime,provider,config}.mjs` | 登录与写权限检查、运行时装配、群聊任务领取和结果、模型连接与加密。 |
 | `db/schema.ts`、`drizzle/0015_agent_studio.sql`、`drizzle/meta/` | 独立草稿表和增量迁移。已注册 Agent 的配置和历史任务继续沿用现有表。 |
 | `test/agent-studio.test.mjs`、`scripts/verify-worker.mjs` | 端到端 API、协议、访问隔离、审批、连接器及 Worker 构建验收。 |
 
-会话 API 统一位于 `/api/agent-studio` 下。创建会话使用 `POST /sessions`，每次变更携带当前 `revision`。会话支持 `chat`、`draft`、`fitting-room/cases`、`fitting-room/run`、`publish` 和发布后的 `connection`。聊天默认 JSON，指定 `Accept: text/event-stream` 会返回进度与已校验的草稿结果。通过 `GET /sessions?workspace_id=…` 恢复草稿，使用 `GET /templates?workspace_id=…` 获取同款。
+会话 API 统一位于 `/api/agent-studio` 下。创建会话使用 `POST /sessions`，每次变更携带当前 `revision`。会话支持 `chat`、`draft`、`card`、`fitting-room/cases`、`fitting-room/run`、`publish` 和发布后的 `connection`。聊天默认 JSON，指定 `Accept: text/event-stream` 会返回进度与已校验的草稿结果。通过 `GET /sessions?workspace_id=…` 恢复草稿，使用 `GET /templates?workspace_id=…` 获取共享模板。
 
 运行 `npm test`、`npm run build` 和 `node scripts/verify-worker.mjs` 验证。项目没有独立的 lint 或类型检查脚本。
 
 ## 直接接入现有服务
 
-在 Node 团队版或本机版打开「Agent → 接入服务接口」。填写基础地址、名称和服务专用 Bearer Token。点「读取接口列表」可从 OpenAPI 或根路径公布的 JSON 目录选择只读 GET 操作。如果服务没有清单，按其文档填写查询路径。点「测试查询」查看实际响应，确认后点「接入为 Agent」。已注册的服务可从「服务连接」更新令牌或查询路径。
+打开「Agent → 接入已有服务」，粘贴完整接口地址并点「验证并接入」。已配置的内网预设可直接使用主机地址。需要身份验证时展开「名称与访问令牌」。只有多个候选接口或接口需要查询参数时，页面才要求额外选择或提供样例。可在已接入 Agent 的「服务连接」维护路径和令牌。
 
 - 每个服务 Agent 绑定一个返回 JSON 的默认读取操作。预设也可用 `queries` 指定带 `name`、`path`、`keywords` 的附加只读操作。测试通过后随 Agent 保存，在群聊中按提问匹配。例如打印助手可分别查询打印状态与耗材余量。没有查询参数时，群聊 @ 会读取该操作的最新结果。选中带有受支持查询参数的操作时，会把 @ 后的文字作为该参数的值。
 - 初始可见范围为「仅自己」，可使用原有的共享与邀请功能。模型凭证和服务令牌分别配置，服务令牌加密保存。

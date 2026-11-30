@@ -178,3 +178,25 @@ test('编辑在独立草稿试测，复用原 Agent 和共享范围，保存版�
  const archive=JSON.parse(app.db.sqlite.prepare('SELECT blueprint FROM studio_versions WHERE agent_id=? AND version=?').get(id,'1.0.0').blueprint);assert.equal(archive.name,'中英翻译助手');
  assert.equal((await api('/api/agent-studio/templates?workspace_id='+wid,undefined,other)).templates.length,1);
 });
+
+test('能力卡写入执行规则，移除卡片按来源撤销授权，定制与发布沿用同一草稿',async t=>{
+ const {api,req,create,cid}=await fixture(t),seed=await create(),p=root+'/'+seed.draft.id;
+ assert.ok(seed.cards.some(c=>c.id==='work'));
+ await api(p+'/draft',{patch:{name:'实验室助手',allowed_tools:['notify']}});
+ const card=(id,enabled,extra={})=>api(p+'/card',{card_id:id,enabled,...extra});
+ const first=await card('translate',true);assert.equal(first.draft.name,'实验室助手');assert.equal(first.readiness_score,100);
+ assert.match(first.draft.skills[0].sop_markdown,/只输出译文/);
+ assert.equal((await card('translate',true)).revision,first.revision);
+ assert.equal((await req(p+'/card',{card_id:'work',enabled:true,revision:0})).code,409);
+ await card('work',true);await card('notify',true);await card('notify',false);
+ const state=await card('work',false);
+ assert.deepEqual(state.draft.allowed_tools,['notify','reply']);
+ await api(p+'/fitting-room/run',{test_input:'明天下午三点开会，可以吗？'});
+ const updated=await card('minutes',true);assert.equal(updated.tested_revision,null);
+ assert.equal((await req(p+'/publish',{})).code,409);
+ await card('minutes',false);
+ const test=await api(p+'/fitting-room/run',{test_input:'明天下午三点开会，可以吗？'});
+ assert.match(test.reply,/Can we meet/);
+ const done=await api(p+'/publish',{}),id=await ticket(api,cid,done.agent_id,'明天下午三点开会，可以吗？');
+ assert.match((await waitTask(api,id,['completed'])).output.message,/Can we meet/);
+});

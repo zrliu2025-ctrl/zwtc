@@ -6,5 +6,5 @@ export function studioEnvironment(env){
  const file=env.LLM_CONFIG_FILE||env.STEWARD_MODEL_CONFIG;
  if(!file)return env;
  try{return {...parseEnv(readFileSync(file,'utf8')),...env};}
- catch{return {...env,studioConfigError:'工坊模型配置文件无法读取，请管理员核对 LLM_CONFIG_FILE。'};}
+ catch{return {...env,studioConfigError:'平台模型配置文件无法读取，请管理员核对 LLM_CONFIG_FILE。'};}
 }

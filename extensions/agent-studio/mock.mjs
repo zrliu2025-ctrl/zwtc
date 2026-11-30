@@ -7,15 +7,15 @@ export function mockCall(name,v){
   const category=/设备|打印机|碳粉/.test(message)?'device':/翻译|专业|专家/.test(message)?'professional':/会议|行政/.test(message)?'admin':d.category||'personal';
   const translation=/翻译|互译/.test(message+d.name);
   const seed=templateFor({...d,category,name:translation?'翻译':'',summary:'',allowed_tools:['reply'],triggers:[{type:'manual'}]});
-  if(!d.category)return {assistant_message:'它平时最常替你处理哪两三件事？可以发一个真实例子。',patch:{category,name:seed.name,summary:seed.summary,persona_prompt:seed.persona_prompt,...(seed.device_profile?{device_profile:seed.device_profile}:{})}};
+  if(!d.category)return {assistant_message:'它平时最常替你处理哪两三件事？可以发一个真实例子。',patch:{category,name:d.name||seed.name,summary:seed.summary,persona_prompt:seed.persona_prompt,...(seed.device_profile?{device_profile:seed.device_profile}:{})}};
   if(!d.skills.length||translation&&!/翻译/.test(d.name)){
-   return {assistant_message:'它应该在什么时候主动提醒，还是只在你叫它时工作？',patch:{name:seed.name,summary:seed.summary,persona_prompt:seed.persona_prompt,skills:[{...seed.skills[0],sop_markdown:seed.skills[0].sop_markdown+'\n场景：'+message.slice(0,500)}],allowed_tools:category==='device'?['reply','device.status','notify','purchase']:['reply','notify']}};
+   return {assistant_message:'它应该在什么时候主动提醒，还是只在你叫它时工作？',patch:{name:d.name||seed.name,summary:seed.summary,persona_prompt:seed.persona_prompt,skills:[{...seed.skills[0],sop_markdown:seed.skills[0].sop_markdown+'\n场景：'+message.slice(0,500)}],allowed_tools:category==='device'?['reply','device.status','notify','purchase']:['reply','notify']}};
   }
   if(!d.triggers.length||/阈值|改为|改成|低于|提前到|%|％/.test(message)){
    const trigger=category==='device'?{type:'device_event',condition:'碳粉低于 '+percent(message)+'%',wake_prompt:'读取耗材并提醒负责人'}:/每天|每周|定时/.test(message)?{type:'schedule',condition:message.slice(0,260),wake_prompt:'到约定的时间提醒负责人'}:{type:'manual',condition:'收到直接请求',wake_prompt:'按办事步骤回复'};
    return {assistant_message:'哪些事可以自己做，哪些事要先请你确认？',patch:{triggers:[trigger]}};
   }
-  if(!d.guardrails.L3_approval_required.length)return {assistant_message:'工作规则整理好了。去试衣间试一句，或模拟一次需要审批的情况。',patch:{guardrails:{...seed.guardrails,L3_approval_required:[message.slice(0,180)]}}};
+  if(!d.guardrails.L3_approval_required.length)return {assistant_message:'工作规则整理好了。查看身份卡，再测试一句，或模拟一次需要审批的情况。',patch:{guardrails:{...seed.guardrails,L3_approval_required:[message.slice(0,180)]}}};
   return {assistant_message:'已按你的意见更新，可以用同一句话再试一次。',patch:{persona_prompt:(d.persona_prompt+'\n'+message).slice(-3900)}};
  }
  if(name==='suggest_cases'){

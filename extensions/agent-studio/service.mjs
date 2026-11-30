@@ -2,28 +2,30 @@ import {ApiError,body,changeStatement,fail,id,json,now,one,rows,run,statement,te
 import {assetScopeSql} from '../../core/access-scope.mjs';
 import {normalizeManifest,validate} from '../../core/contracts.mjs';
 import {redactSecrets} from '../steward/responses.mjs';
-import {applyPatch,blank,manifest,obj,readiness,str,sharedTemplate} from './blueprint.mjs';
+import {applyPatch,blank,manifest,obj,readiness,str,sharedTemplate,tools} from './blueprint.mjs';
 import {assertReady,casesFor,runHarness,tailor} from './harness.mjs';
+
+import {capabilityCards,configureCard} from './capability-cards.mjs';
 
 const base='/api/agent-studio/';
 function changed(){fail(409,'STUDIO_CHANGED','草稿已有新版本，请重新打开后继续。');}
 function view(row,mock){
  const draft=JSON.parse(row.draft);
- return {draft,editing_agent_id:row.editing_agent_id,revision:row.revision,tested_revision:row.tested_revision,messages:JSON.parse(row.messages),mock_mode:mock,...readiness(draft)};
+ return {draft,cards:capabilityCards,tool_labels:tools,editing_agent_id:row.editing_agent_id,revision:row.revision,tested_revision:row.tested_revision,messages:JSON.parse(row.messages),mock_mode:mock,...readiness(draft)};
 }
 function eventStream(work){
  const enc=new TextEncoder();
  return new Response(new ReadableStream({async start(ctrl){
   const emit=(type,data)=>ctrl.enqueue(enc.encode('event: '+type+'\ndata: '+JSON.stringify(data)+'\n\n'));
   try{emit('progress',{message:'小智正在整理工作规则'});emit('result',await work());}
-  catch(e){emit('error',{message:e instanceof ApiError?e.message:'这次量体没有完成，请重试。'});}
+  catch(e){emit('error',{message:e instanceof ApiError?e.message:'这次定制没有完成，请重试。'});}
   finally{ctrl.close();}
  }}),{headers:{'Content-Type':'text/event-stream','Cache-Control':'no-store','X-Accel-Buffering':'no'}});
 }
 export function agentStudio(model,models){
  async function get(s,uid,sid){
   const r=await one(s.db,'SELECT * FROM agent_studio_sessions WHERE id=? AND owner_id=?',sid,uid);
-  if(!r)fail(404,'STUDIO_MISSING','找不到这个工坊会话');
+  if(!r)fail(404,'STUDIO_MISSING','找不到这份 Agent 草稿');
   await s.member(r.workspace_id,uid);return r;
  }
  async function route(s,user,req,url){
@@ -39,18 +41,18 @@ export function agentStudio(model,models){
   if(path==='sessions'&&req.method==='POST'){
    const d=await body(req),w=await s.workspaceFor(uid,d.workspace_id),sid=id('agt');let draft=blank(sid);
    if(d.from_template_id){const src=await one(db,'SELECT template FROM agent_studio_sessions WHERE id=? AND workspace_id=? AND template IS NOT NULL',text(d.from_template_id,'模板',100),w.id);
-    if(!src)fail(404,'STUDIO_TEMPLATE','同款不存在或不在当前频道');
+    if(!src)fail(404,'STUDIO_TEMPLATE','模板不存在或不在当前频道');
     const shared=JSON.parse(src.template);
     const prefix=shared.name.slice(0,24);
     let name=prefix,index=1;
-    while(await one(db,'SELECT 1 FROM agents WHERE workspace_id=? AND name=?',w.id,name)){name=prefix+' · 同款'+(index===1?'':index);index++;}
+    while(await one(db,'SELECT 1 FROM agents WHERE workspace_id=? AND name=?',w.id,name)){name=prefix+' · 副本'+(index===1?'':index);index++;}
     draft=applyPatch(draft,{...shared,name});
    }
    await run(db,'INSERT INTO agent_studio_sessions(id,owner_id,workspace_id,draft,updated_at) VALUES(?,?,?,?,?)',sid,uid,w.id,JSON.stringify(draft),now());
    return json(view(await get(s,uid,sid),model.mock),201);
   }
-  const match=path.match(/^sessions\/([^/]+)(?:\/(chat|draft|fitting-room\/cases|fitting-room\/run|publish|edit|connection))?$/);
-  if(!match)fail(404,'STUDIO_ROUTE','工坊接口不存在');
+  const match=path.match(/^sessions\/([^/]+)(?:\/(chat|draft|card|fitting-room\/cases|fitting-room\/run|publish|edit|connection))?$/);
+  if(!match)fail(404,'STUDIO_ROUTE','定制接口不存在');
   const [,sid,action]=match,row=await get(s,uid,sid),draft=JSON.parse(row.draft);
   if(!action&&req.method==='GET')return json(view(row,model.mock));
   if(action==='connection'&&row.agent_id)return connection(s,uid,row,req);
@@ -70,26 +72,29 @@ export function agentStudio(model,models){
   }
   if(d.revision!==undefined&&d.revision!==row.revision)changed();
   const messages=JSON.parse(row.messages);
-  async function save(patch,transcript){
-   const next=applyPatch(draft,patch);
+  async function persist(next,transcript){
    const saved=await run(db,'UPDATE agent_studio_sessions SET draft=?,messages=?,revision=revision+1,tested_revision=NULL,updated_at=? WHERE id=? AND revision=? AND agent_id IS NULL',JSON.stringify(next),JSON.stringify(transcript),now(),sid,row.revision);
    if(!saved.meta.changes)changed();
    return view(await get(s,uid,sid),model.mock);
   }
   if(action==='chat'){
-   const message=redactSecrets(text(d.message,'量体消息',10000));
+   const message=redactSecrets(text(d.message,'定制消息',10000));
    const work=async()=>{
     const reply=await tailor(model,draft,messages,message,req.signal);
     const patch=reply.patch,assistant_message=reply.assistant_message.replace(/JSON\s*Schema|JSON/gi,'工作配置').replace(/Tool\s*Calling/gi,'调用能力').replace(/Prompt/gi,'工作指令');
     const history=[...messages,{role:'user',content:message},{role:'assistant',content:assistant_message}].slice(-40);
-    return {...await save(patch,history),assistant_message};
+    return {...await persist(applyPatch(draft,patch),history),assistant_message};
    };
    return req.headers.get('accept')?.includes('text/event-stream')?eventStream(work):json(await work());
   }
-  if(action==='draft')return json(await save(d.patch,messages));
+  if(action==='draft')return json(await persist(applyPatch(draft,d.patch),messages));
+  if(action==='card'){
+   const next=configureCard(draft,d.card_id,d.enabled);
+   return json(next===draft?view(row,model.mock):await persist(next,messages));
+  }
   if(action==='publish'){
    assertReady(draft);
-   if(row.tested_revision!==row.revision)fail(409,'STUDIO_UNTESTED','请先在试衣间测试当前版本');
+   if(row.tested_revision!==row.revision)fail(409,'STUDIO_UNTESTED','请先测试当前版本，再发布');
    const shared=d.share_as_template===true;
    if(row.editing_agent_id)return publishEdit(s,row,draft,d,shared);
    const scope=d.scope??'private';if(!['private','team'].includes(scope))fail(400,'STUDIO_SCOPE','请选择仅自己或当前频道');
@@ -106,12 +111,12 @@ export function agentStudio(model,models){
   if(action==='fitting-room/run'){
    const event=d.simulated_event??null;
    if(event)validate(obj({type:{enum:['device_event','schedule']},description:str(2000),properties:{type:'object',maxProperties:16,additionalProperties:{anyOf:[str(100,0),{type:'number'},{type:'boolean'}]}}},['type','description']),event,'模拟事件');
-   const input=redactSecrets(text(event?event.description:d.test_input,'试衣间输入',4000));
+   const input=redactSecrets(text(event?event.description:d.test_input,'测试输入',4000));
    const result=await runHarness(model,draft,{input,event,signal:req.signal});
    const saved=await run(db,'UPDATE agent_studio_sessions SET tested_revision=revision WHERE id=? AND revision=? AND agent_id IS NULL',sid,row.revision);
    if(!saved.meta.changes)changed();return json({...result,revision:row.revision,mock_mode:model.mock});
   }
-  fail(404,'STUDIO_ROUTE','工坊接口不存在');
+  fail(404,'STUDIO_ROUTE','定制接口不存在');
  }
  async function publishEdit(s,row,draft,data,shared){
   const db=s.db,aid=row.editing_agent_id,agent=await one(db,'SELECT * FROM agents WHERE id=? AND owner_id=?',aid,row.owner_id);

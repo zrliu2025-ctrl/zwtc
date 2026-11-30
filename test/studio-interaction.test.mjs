@@ -3,7 +3,7 @@ import assert from 'node:assert/strict';
 import {studioUI,joinRules} from '../web/agent-studio.js';
 import {formatMessageText} from '../web/chat-presentation.js';
 
-test('裁缝单轮发送时阻止重复点击和键盘提交，显示思考状态',async()=>{
+test('定制对话单轮发送时阻止重复点击和键盘提交，显示思考状态',async()=>{
  const m={draft:{id:'draft'},note:'汇总会议纪要',revision:0,messages:[],busy:false};
  const ui={modal:m},seen=[];let finish;
  const pending=new Promise(resolve=>{finish=resolve;});

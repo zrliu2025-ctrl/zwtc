@@ -3,6 +3,7 @@ import assert from 'node:assert/strict';
 import http from 'node:http';
 import {startServer} from '../server/node.mjs';
 import {discoverOperations,renderResult,serviceCatalog,readPath} from '../extensions/service-api/connector.mjs';
+import {serviceAddress} from '../web/service-api.js';
 import {sealCredentials} from '../web/agent-llm-form.js';
 
 test('服务发现保留可用 GET 操作，过滤写操作与无法提供的参数',()=>{
@@ -77,4 +78,14 @@ test('加密令牌接入、真实 GET 查询、群聊回传、权限和令牌轮
   assert.ok((await api('/api/bootstrap')).conversations[0].messages.some(m=>m.sender_id===device&&m.text===task.output.message));
  }
  assert.ok(observed.every(([method,path])=>method==='GET'&&path!=='/print'));
+});
+
+test('直接粘贴完整接口或主机地址，保留预设前缀和只读查询参数',()=>{
+ const presets=[{name:'打印助手',url:'http://printer.example.test:8765/api',path:'/state'}];
+ const printer=serviceAddress('printer.example.test:8765/api',presets);assert.equal(printer.path,'/state');assert.equal(printer.name,'打印助手');
+ const query=serviceAddress('http://printer.example.test:8765/api/lookup?q=耗材',presets);
+ assert.equal(query.url,presets[0].url);assert.equal(query.path,'/lookup');assert.equal(query.param,'q');assert.equal(query.sample,'耗材');
+ assert.equal(serviceAddress('reports.example.test/status',[]).url,'https://reports.example.test');
+ assert.equal(serviceAddress('https://reports.example.test/v2/openapi.json',[]).url,'https://reports.example.test/v2');
+ assert.throws(()=>serviceAddress('https://reports.example.test/status?token=example',[]));
 });
