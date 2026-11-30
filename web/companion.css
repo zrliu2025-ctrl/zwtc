@@ -33,8 +33,8 @@
 #pet-history{min-height:38px;overflow:auto;overscroll-behavior:contain;flex:1 1 auto}
 .pet-empty{font-size:13px;color:var(--secondary);padding:12px 0}
 .pet-line{display:flex;margin:6px 0;white-space:pre-wrap;overflow-wrap:anywhere;font-size:13px;line-height:1.55}
-.pet-line span{padding:7px 10px;background:var(--soft);border-radius:4px 12px 12px;max-width:95%}
-.pet-line.mine{justify-content:flex-end}.pet-line.mine span{background:var(--blue-soft);border-radius:12px 4px 12px 12px}
+.pet-line .pet-bubble{padding:7px 10px;background:var(--soft);border-radius:4px 12px 12px;max-width:95%}
+.pet-line.mine{justify-content:flex-end}.pet-line.mine .pet-bubble{background:var(--blue-soft);border-radius:12px 4px 12px 12px}
 #pet-jobs:empty,#pet-feedback:empty{display:none}
 #pet-jobs{max-height:138px;overflow:auto;flex:none}.pet-job{border-top:1px solid var(--line);padding:7px 0;font-size:12px}
 #pet-panel textarea{font:inherit;font-size:13px;color:var(--text);background:var(--soft);border:1px solid var(--line);border-radius:8px;padding:8px;resize:vertical}
@@ -60,3 +60,19 @@ body:has(.modal-overlay) #companion-root,body:has(.inspector[aria-modal=true]) #
 #pet-follow-list{max-height:105px;overflow:auto}#pet-panel .pet-source-link{display:block;text-align:left;width:100%;overflow-wrap:anywhere;padding:3px 0}
 #pet-tools,#pet-review{min-height:0}#pet-tools{flex:none}
 #pet-panel a.pet-source-link{display:block;color:var(--blue);font-size:12px;text-decoration:underline}
+
+
+.pet-tab-name,#pet-panel .pet-dock{display:none}
+body:has(#zhiwu-pet) :is(.content-view,#workbench-scroll){padding-bottom:max(96px,env(safe-area-inset-bottom))}
+@media(min-width:768px){body:has(#zhiwu-pet) .content-view:has(.agent-grid,.managed-agents){padding-right:max(78px,4vw)}}
+@media(max-width:767px){
+ #pet-panel .pet-dock{display:inline-flex}
+ #companion-root[data-docked=true]:not([data-open=true]){inset:auto 0 max(84px,calc(env(safe-area-inset-bottom) + 72px)) auto!important}
+ #companion-root[data-docked=true]:not([data-open=true]) #zhiwu-pet{width:36px;height:44px;border:1px solid var(--line);background:var(--panel);border-radius:12px 0 0 12px;color:var(--blue)}
+ #companion-root[data-docked=true]:not([data-open=true]) .pet-tab-name{display:inline;font-size:12px}
+ #companion-root[data-docked=true]:not([data-open=true]) #zhiwu-pet img{display:none}
+}
+.pet-line p{margin:0}.pet-line p+p{margin-top:.45em}
+#pet-review-note{box-sizing:border-box;width:100%;min-height:36px;max-height:80px;padding:6px 8px;color:var(--text);background:var(--panel);border:1px solid var(--line);border-radius:7px;font:inherit;resize:vertical}
+#pet-review{overflow-y:auto}#pet-review>div{flex-wrap:wrap}
+#pet-reconnect:not([hidden]){align-self:flex-start;background:var(--soft);color:var(--blue);border:0;border-radius:6px;padding:4px 10px;margin:0 12px 6px}

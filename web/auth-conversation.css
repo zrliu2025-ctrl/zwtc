@@ -133,3 +133,8 @@
 .auth-input-hint button{flex:none;min-height:32px;padding:5px 0 5px 8px;font-size:10px;color:var(--blue);border-radius:5px}.auth-input-hint button:hover{color:var(--auth-ink)}.auth-input-hint button:focus-visible{outline:2px solid var(--blue);outline-offset:2px}
 .auth-dialogue-feedback>span{flex:1;min-width:0}.auth-dialogue-feedback>button{flex:none;min-height:28px;font-size:11px;color:var(--blue);padding:2px 4px;border-radius:5px}.auth-dialogue-feedback>button:hover{background:var(--blue-soft)}
 @media(max-width:450px){.auth-account-context button{min-height:44px}}
+
+
+.auth-transcript{scroll-padding-block:16px;mask-image:linear-gradient(to bottom,transparent,#000 12px,#000 100%)}
+.auth-provider-note{margin:5px 0 0;text-align:center;font-size:11px;line-height:1.5;color:var(--muted)}
+.auth-social-options:empty{display:none}

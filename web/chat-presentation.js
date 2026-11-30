@@ -23,7 +23,9 @@ export function formatMessageText(value,{escape,renderPlain=escape}){
  while(index<lines.length){const line=lines[index];if(!line.trim()){index++;continue;}
   if(/^\s*```/.test(line)){const code=[];index++;while(index<lines.length&&!/^\s*```/.test(lines[index]))code.push(lines[index++]);if(index<lines.length)index++;parts.push('<pre><code>'+escape(code.join('\n'))+'</code></pre>');continue;}
   if(/^\s*>\s?/.test(line)){const quote=[];while(index<lines.length&&/^\s*>\s?/.test(lines[index]))quote.push(inline(lines[index++].replace(/^\s*>\s?/,'')));parts.push('<blockquote>'+quote.join('<br>')+'</blockquote>');continue;}
+  const heading=line.match(/^\s*(#{1,6})\s+(.+)$/);
+  if(heading){const level=Math.min(6,heading[1].length+2);parts.push('<h'+level+'>'+inline(heading[2])+'</h'+level+'>');index++;continue;}
   const list=line.match(/^\s*(?:([-*])|\d+[.)、])\s+(.+)$/);if(list){const ordered=!list[1],start=ordered?Number(line.match(/^\s*(\d+)/)?.[1]):1,items=[];while(index<lines.length){const item=lines[index].match(/^\s*(?:([-*])|\d+[.)、])\s+(.+)$/);if(!item||!item[1]!==ordered)break;items.push('<li>'+inline(item[2])+'</li>');index++;}const tag=ordered?'ol':'ul';parts.push('<'+tag+(ordered&&Number.isSafeInteger(start)&&start!==1?' start="'+start+'"':'')+'>'+items.join('')+'</'+tag+'>');continue;}
-  const paragraph=[];while(index<lines.length&&lines[index].trim()&&!/^\s*(?:```|>\s?|[-*]\s|\d+[.)、]\s)/.test(lines[index]))paragraph.push(inline(lines[index++]));if(!paragraph.length)paragraph.push(inline(lines[index++]));parts.push('<p>'+paragraph.join('<br>')+'</p>');
+  const paragraph=[];while(index<lines.length&&lines[index].trim()&&!/^\s*(?:#{1,6}\s|```|>\s?|[-*]\s|\d+[.)、]\s)/.test(lines[index]))paragraph.push(inline(lines[index++]));if(!paragraph.length)paragraph.push(inline(lines[index++]));parts.push('<p>'+paragraph.join('<br>')+'</p>');
  }return parts.join('');
 }

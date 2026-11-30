@@ -1,6 +1,6 @@
-import {ApiError,body,fail,id,json,now,one,rows,run,statement,text} from '../../core/util.mjs';
+import {ApiError,body,changeStatement,fail,id,json,now,one,rows,run,statement,text} from '../../core/util.mjs';
 import {assetScopeSql} from '../../core/access-scope.mjs';
-import {validate} from '../../core/contracts.mjs';
+import {normalizeManifest,validate} from '../../core/contracts.mjs';
 import {redactSecrets} from '../steward/responses.mjs';
 import {applyPatch,blank,manifest,obj,readiness,str,sharedTemplate} from './blueprint.mjs';
 import {assertReady,casesFor,runHarness,tailor} from './harness.mjs';
@@ -9,7 +9,7 @@ const base='/api/agent-studio/';
 function changed(){fail(409,'STUDIO_CHANGED','草稿已有新版本，请重新打开后继续。');}
 function view(row,mock){
  const draft=JSON.parse(row.draft);
- return {draft,revision:row.revision,tested_revision:row.tested_revision,messages:JSON.parse(row.messages),mock_mode:mock,...readiness(draft)};
+ return {draft,editing_agent_id:row.editing_agent_id,revision:row.revision,tested_revision:row.tested_revision,messages:JSON.parse(row.messages),mock_mode:mock,...readiness(draft)};
 }
 function eventStream(work){
  const enc=new TextEncoder();
@@ -34,7 +34,7 @@ export function agentStudio(model,models){
     const data=await rows(db,'SELECT id,template FROM agent_studio_sessions WHERE workspace_id=? AND template IS NOT NULL ORDER BY updated_at DESC LIMIT 80',wid);
     return json({templates:data.map(r=>({id:r.id,...JSON.parse(r.template)}))});
    }
-   return json({sessions:await rows(db,"SELECT id,json_extract(draft,'$.name') name,updated_at FROM agent_studio_sessions WHERE owner_id=? AND workspace_id=? AND agent_id IS NULL ORDER BY updated_at DESC LIMIT 30",uid,wid)});
+   return json({sessions:await rows(db,"SELECT id,json_extract(draft,'$.name') name,updated_at FROM agent_studio_sessions WHERE owner_id=? AND workspace_id=? AND agent_id IS NULL AND json_extract(draft,'$.status')='draft' ORDER BY updated_at DESC LIMIT 30",uid,wid)});
   }
   if(path==='sessions'&&req.method==='POST'){
    const d=await body(req),w=await s.workspaceFor(uid,d.workspace_id),sid=id('agt');let draft=blank(sid);
@@ -49,14 +49,25 @@ export function agentStudio(model,models){
    await run(db,'INSERT INTO agent_studio_sessions(id,owner_id,workspace_id,draft,updated_at) VALUES(?,?,?,?,?)',sid,uid,w.id,JSON.stringify(draft),now());
    return json(view(await get(s,uid,sid),model.mock),201);
   }
-  const match=path.match(/^sessions\/([^/]+)(?:\/(chat|draft|fitting-room\/cases|fitting-room\/run|publish|connection))?$/);
+  const match=path.match(/^sessions\/([^/]+)(?:\/(chat|draft|fitting-room\/cases|fitting-room\/run|publish|edit|connection))?$/);
   if(!match)fail(404,'STUDIO_ROUTE','工坊接口不存在');
   const [,sid,action]=match,row=await get(s,uid,sid),draft=JSON.parse(row.draft);
   if(!action&&req.method==='GET')return json(view(row,model.mock));
   if(action==='connection'&&row.agent_id)return connection(s,uid,row,req);
   if(req.method!=='POST')fail(405,'METHOD','请使用 POST');
   const d=await body(req);
-  if(row.agent_id){if(action==='publish')return json({agent_id:sid,shared:!!row.template});fail(409,'STUDIO_PUBLISHED','此分身已发布');}
+  if(action==='edit'&&row.agent_id){
+   const agent=await one(db,'SELECT version,scope FROM agents WHERE id=?',row.agent_id);
+   const editId=sid+'_edit_'+agent.version.replaceAll('.','_');
+   const copy={...draft,id:editId,status:'draft'};
+   if(copy.device_profile)copy.device_profile={...copy.device_profile,mode:'virtual'};
+   await run(db,"INSERT OR IGNORE INTO agent_studio_sessions(id,owner_id,workspace_id,draft,messages,editing_agent_id,base_version,updated_at) VALUES(?,?,?,?,?,?,?,?)",editId,uid,row.workspace_id,JSON.stringify(copy),row.messages,sid,agent.version,now());
+   return json({...view(await get(s,uid,editId),model.mock),scope:agent.scope,shared:!!row.template});
+  }
+  if(row.agent_id||draft.status==='published'){
+   if(action==='publish'){const aid=row.agent_id||row.editing_agent_id;return json({agent_id:aid,shared:!!(await get(s,uid,aid)).template,scope:(await one(db,'SELECT scope FROM agents WHERE id=?',aid)).scope});}
+   fail(409,'STUDIO_PUBLISHED','此版本已发布，请从 Agent 详情打开最新版本。');
+  }
   if(d.revision!==undefined&&d.revision!==row.revision)changed();
   const messages=JSON.parse(row.messages);
   async function save(patch,transcript){
@@ -80,13 +91,15 @@ export function agentStudio(model,models){
    assertReady(draft);
    if(row.tested_revision!==row.revision)fail(409,'STUDIO_UNTESTED','请先在试衣间测试当前版本');
    const shared=d.share_as_template===true;
+   if(row.editing_agent_id)return publishEdit(s,row,draft,d,shared);
+   const scope=d.scope??'private';if(!['private','team'].includes(scope))fail(400,'STUDIO_SCOPE','请选择仅自己或当前频道');
    const published={...draft,status:'published',is_shared_template:shared};
    // Register, install, freeze the tested revision and expose its public projection atomically.
-   try{await s.registerAgent(uid,row.workspace_id,manifest(draft),{runtime:'studio',fixedId:sid,configStatement:aid=>statement(db,
+   try{await s.registerAgent(uid,row.workspace_id,manifest(draft),{runtime:'studio',scope,fixedId:sid,configStatement:aid=>statement(db,
     'UPDATE agent_studio_sessions SET agent_id=?,template=?,draft=CASE WHEN revision=? AND tested_revision=revision AND agent_id IS NULL THEN ? ELSE NULL END,updated_at=? WHERE id=?',
     [aid,shared?JSON.stringify(sharedTemplate(draft)):null,row.revision,JSON.stringify(published),now(),sid])});}
    catch(e){if(e.message?.includes('NOT NULL constraint failed: agent_studio_sessions.draft'))changed();const current=await get(s,uid,sid);if(!current.agent_id)throw e;}
-   return json({agent_id:sid,shared:!!(await get(s,uid,sid)).template});
+   return json({agent_id:sid,shared:!!(await get(s,uid,sid)).template,scope:(await one(db,'SELECT scope FROM agents WHERE id=?',sid)).scope});
   }
   assertReady(draft);
   if(action==='fitting-room/cases')return json({revision:row.revision,cases:await casesFor(model,draft,req.signal)});
@@ -99,6 +112,32 @@ export function agentStudio(model,models){
    if(!saved.meta.changes)changed();return json({...result,revision:row.revision,mock_mode:model.mock});
   }
   fail(404,'STUDIO_ROUTE','工坊接口不存在');
+ }
+ async function publishEdit(s,row,draft,data,shared){
+  const db=s.db,aid=row.editing_agent_id,agent=await one(db,'SELECT * FROM agents WHERE id=? AND owner_id=?',aid,row.owner_id);
+  if(!agent||agent.version!==row.base_version)changed();
+  const current=await get(s,row.owner_id,aid),parts=agent.version.split('.');
+  parts[2]=String(Number(parts[2])+1);const version=parts.join('.');
+  const scope=data.scope??agent.scope;
+  if(scope!==agent.scope&&!['private','team'].includes(scope))fail(400,'STUDIO_SCOPE','请选择有效的共享范围');
+  const previous=JSON.parse(current.draft),published={...draft,id:aid,status:'published',is_shared_template:shared};
+  const deviceId=published.category==='device'?current.device_id:null;
+  if(deviceId&&published.device_profile)published.device_profile={...published.device_profile,mode:'real'};
+  const spec=normalizeManifest({...manifest(published),version}),stamp=now();
+  const clash=await one(db,'SELECT id FROM agents WHERE workspace_id=? AND name=? AND id<>?',row.workspace_id,published.name,aid);
+  if(clash)fail(409,'AGENT_ALREADY_EXISTS','频道中已有同名 Agent，请换一个名称');
+  // Compare-and-swap both the tested revision and the live version inside one transaction.
+  try{await db.batch([
+   statement(db,"UPDATE agent_studio_sessions SET draft=CASE WHEN revision=? AND tested_revision=revision AND json_extract(draft,'$.status')='draft' AND EXISTS(SELECT 1 FROM agents WHERE id=? AND version=?) THEN ? ELSE NULL END,revision=revision+1,updated_at=? WHERE id=?",[row.revision,aid,row.base_version,JSON.stringify({...published,id:row.id}),stamp,row.id]),
+   statement(db,'INSERT OR IGNORE INTO studio_versions(agent_id,version,blueprint) VALUES(?,?,?)',[aid,agent.version,JSON.stringify(previous)]),
+   statement(db,'INSERT INTO agent_versions(agent_id,version,manifest,created_at) VALUES(?,?,?,?)',[aid,version,JSON.stringify(spec),stamp]),
+   statement(db,'UPDATE agents SET version=?,name=?,description=?,metadata=?,scope=? WHERE id=?',[version,published.name,published.summary,JSON.stringify(spec.metadata),scope,aid]),
+   statement(db,'UPDATE principals SET name=? WHERE id=?',[published.name,aid]),
+   statement(db,'UPDATE agent_studio_sessions SET draft=?,messages=?,revision=revision+1,tested_revision=revision+1,template=?,device_id=?,updated_at=? WHERE agent_id=?',[JSON.stringify(published),row.messages,shared?JSON.stringify(sharedTemplate(published)):null,deviceId,stamp,aid]),
+   ...(scope!==agent.scope?[statement(db,'DELETE FROM agent_grants WHERE agent_id=?',[aid])]:[]),
+   changeStatement(db,{workspaceId:row.workspace_id,type:'agent.updated',entityId:aid})
+  ]);}catch(e){if(/constraint/i.test(e.message))changed();throw e;}
+  return json({agent_id:aid,shared,scope,version});
  }
  async function deviceChoices(s,uid,wid){
   return rows(s.db,`SELECT DISTINCT a.id,a.name FROM office_resources r JOIN agents a ON a.id=r.agent_id AND a.workspace_id=r.workspace_id WHERE r.workspace_id=? AND a.enabled=1 AND ${assetScopeSql('r','resource')} ORDER BY a.name`,wid,uid,uid);
@@ -120,7 +159,8 @@ export function agentStudio(model,models){
  }
  async function execute(s,a,job,signal){
   const row=await one(s.db,'SELECT * FROM agent_studio_sessions WHERE agent_id=?',a.id);
-  const draft=JSON.parse(row.draft),config=await one(s.db,'SELECT 1 FROM agent_model_configs WHERE agent_id=?',a.id);
+  const historical=await one(s.db,'SELECT blueprint FROM studio_versions WHERE agent_id=? AND version=?',a.id,job.agent_version);
+  const draft=JSON.parse(historical?.blueprint||row.draft),config=await one(s.db,'SELECT 1 FROM agent_model_configs WHERE agent_id=?',a.id);
   const decision=job.signals.at(-1)?.payload;
   const live=async action=>{
    if(action.tool==='work_item.create'){

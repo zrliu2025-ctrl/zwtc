@@ -109,7 +109,7 @@ export function createSecretary(db,services){
    content='已发回「'+c.name+'」。';sources=[{kind:'message',workspace_id:wid,id:mid,conversation_id:c.id,label:c.name}];
   }else fail(400,'ACTION','未知的秘书操作');
   const output={secretary:true,content,message:content,model:w.model,sources};
-  insert("INSERT INTO task_events(task_id,event_key,fingerprint,type,payload,created_at) SELECT ?,?,?,'completed',?,?",[tid,event,event,JSON.stringify({message:content}),stamp]);
+  insert("INSERT INTO task_events(task_id,event_key,fingerprint,type,payload,created_at) SELECT ?,?,?,'completed',?,?",[tid,event,event,JSON.stringify({message:content,decision:'approved',comment:text(d.comment??'','审批备注',1000,false)}),stamp]);
   insert("INSERT INTO messages(id,conversation_id,sender_id,text,kind,metadata,created_at) SELECT ?,?,?,?,'text',?,?",[id('msg'),privateChat(uid),'pet_'+uid,content,JSON.stringify({sources}),stamp]);
   insert("INSERT INTO changes(id,workspace_id,conversation_id,type,entity_id,created_at) SELECT ?,?,?,'task.completed',?,?",[id('chg'),'ps_'+uid,privateChat(uid),tid,stamp]);
   const [result]=await db.batch([statement(db,"UPDATE tasks SET status='completed',output=?,revision=revision+1,waiting=NULL,last_event_key=?,updated_at=? WHERE id=? AND status='waiting_approval' AND revision=?",[JSON.stringify(output),event,stamp,tid,t.revision]),...effects]);

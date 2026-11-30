@@ -178,3 +178,6 @@
 [data-theme=dark] .tc-progress.completed>div:first-child>span{color:#8fc6a5}[data-theme=dark] .tc-progress.failed>div:first-child>span{color:#d99ba6}[data-theme=dark] .tc-results{scrollbar-color:#405069 transparent}
 @media(max-width:720px){.app .tc-inspector>.inspector-header .icon-button{height:40px;width:40px}.tc-row-action .btn{height:40px;min-width:78px;font-size:10px}.tc-row-action .icon-button{height:40px;width:30px}.app .tc-detail-footer .btn{height:44px}}
 @media(prefers-reduced-motion:reduce){.tc-summary>button,.tc-row,.tc-progress .progress-fill{transition:none}.tc-progress .indeterminate .progress-fill{animation:none}}
+
+
+#task-chat-filter,#task-sort,.office-form-grid select,.form-field select{box-sizing:border-box;min-height:36px;padding-block:0;line-height:normal;font-family:inherit}

@@ -1,4 +1,4 @@
-import {rows,one,parse,now} from './util.mjs';
+import {rows,one,parse,now,userTaskError} from './util.mjs';
 import {assetScopeSql} from './access-scope.mjs';
 
 // Personal overview. Every source is scoped by both workspace and current membership.
@@ -14,5 +14,5 @@ export async function dashboardSnapshot({db,userId,workspaceId}){
   one(db,`WITH me(uid) AS (SELECT ?) SELECT COALESCE(SUM(CASE WHEN ${needsAttention} THEN 1 ELSE 0 END),0) attention,COALESCE(SUM(CASE WHEN t.status IN ('queued','running') OR (t.status LIKE 'waiting_%' AND NOT ${needsAttention}) THEN 1 ELSE 0 END),0) active,COALESCE(SUM(CASE WHEN t.status='completed' AND t.updated_at>=? AND t.updated_at<? THEN 1 ELSE 0 END),0) completed_today FROM me ${personalTasks}`,userId,dayStart,dayStart+day,workspaceId),
   rows(db,`WITH me(uid) AS (SELECT ?) SELECT t.id,t.title,t.agent_id,t.status,t.updated_at,t.conversation_id,c.name conversation_name FROM me ${personalTasks} AND t.status='completed' AND t.updated_at>=? AND t.updated_at<? ORDER BY t.updated_at DESC LIMIT 8`,userId,workspaceId,dayStart,dayStart+day)
  ]);
- return {tasks:tasks.map(({bucket_rank,...t})=>({...t,needs_attention:!!t.needs_attention,progress:parse(t.progress),waiting:parse(t.waiting)})),work_items:work.map(({total,...w})=>w),alerts:alerts.map(({total,...a})=>a),recent_files:files,recent_completed:completed,summary:{...counts,work_items:work[0]?.total||0,unread:alerts[0]?.total||0},checked_at:stamp,time_zone:'Asia/Shanghai',limits:{tasks:40,work_items:40,alerts:40,recent_files:8}};
+ return {tasks:tasks.map(({bucket_rank,...t})=>({...t,error:userTaskError(t.agent_id,t.error),needs_attention:!!t.needs_attention,progress:parse(t.progress),waiting:parse(t.waiting)})),work_items:work.map(({total,...w})=>w),alerts:alerts.map(({total,...a})=>a),recent_files:files,recent_completed:completed,summary:{...counts,work_items:work[0]?.total||0,unread:alerts[0]?.total||0},checked_at:stamp,time_zone:'Asia/Shanghai',limits:{tasks:40,work_items:40,alerts:40,recent_files:8}};
 }

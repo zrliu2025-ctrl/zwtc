@@ -5,7 +5,7 @@ import {setTimeout as wait} from 'node:timers/promises';
 
 test('专属小智在私聊生成回复，群内委托私下审阅，确认发回原群仅一次',async t=>{
  let simulateFailure=false;
- const received=[],modelProvider=async()=>({async respond(input){received.push(input);if(simulateFailure){simulateFailure=false;throw new Error('模拟模型暂时离线');}return {content:input.facts.group?'周报草稿：合成测试已完成。':'私聊回复。',model:'gpt-6-test'};}});
+ const received=[],modelProvider=async()=>({async respond(input){received.push(input);if(simulateFailure){simulateFailure=false;throw new Error("ENOENT: open '/fixture/private-config.env'");}return {content:input.facts.group?'周报草稿：合成测试已完成。':'私聊回复。',model:'gpt-6-test'};}});
  const app=await startServer({port:0,databasePath:':memory:',references:false,companionOptions:{modelProvider}});
  t.after(()=>app.close());
  async function req(cookie,path,data){const res=await fetch(app.url+path,{method:data?'POST':'GET',headers:{'content-type':'application/json','x-zhiwu-client':'web',cookie},body:data?JSON.stringify(data):undefined});return {status:res.status,body:await res.json(),cookie:res.headers.get('set-cookie')?.split(';')[0]};}
@@ -32,6 +32,7 @@ test('专属小智在私聊生成回复，群内委托私下审阅，确认发�
  assert.equal((await req(a.cookie,publish,{...payload,confirm:false})).status,409);
  assert.equal((await req(a.cookie,publish,{...payload,origin_id:other.conversation_id})).status,409);
  const sent=await Promise.all([ok(a.cookie,publish,payload),ok(a.cookie,publish,payload)]);assert.equal(sent[0].message_id,sent[1].message_id);
+ const alerts=await ok(a.cookie,'/api/notifications?workspace_id='+home.workspace_id);assert.ok(alerts.notifications.find(n=>n.task_id===review.id&&n.kind==='waiting_approval')?.read_at);
  const messages=(await ok(b.cookie,'/api/conversations/'+group+'/messages')).messages;assert.equal(messages.filter(m=>m.text===payload.content).length,1);
  assert.ok((await ok(a.cookie,'/api/personal')).messages.some(m=>m.text===review.waiting.content));
  assert.equal((await ok(a.cookie,'/api/tasks/'+review.id)).output.content,payload.content);
@@ -41,7 +42,7 @@ test('专属小智在私聊生成回复，群内委托私下审阅，确认发�
   for(let i=0;i<100;i++){const j=(await ok(b.cookie,'/api/personal')).jobs[0];if(j?.status===status)return j;await wait(60);}
   assert.fail('另一位群成员任务未进入 '+status);
  }
- const failed=await peerJob('failed');
+ const failed=await peerJob('failed');assert.doesNotMatch(failed.error,/ENOENT|private-config|\.env/);
  assert.equal((await req(a.cookie,'/api/personal/jobs/'+failed.id+'/retry',{})).status,409);
  await ok(b.cookie,'/api/personal/jobs/'+failed.id+'/retry',{});
  assert.equal((await peerJob('waiting_approval')).id,failed.id);
@@ -49,4 +50,10 @@ test('专属小智在私聊生成回复，群内委托私下审阅，确认发�
  await post(group,'@我的小智 再整理一次','another');const blocked=await state('waiting_approval');
  await ok(a.cookie,'/api/conversations/'+group+'/disband',{});
  assert.equal((await req(a.cookie,'/api/personal/reviews/'+blocked.id+'/publish',{...payload,revision:blocked.revision})).status,404);
+});
+
+test('私人小智缺少专用配置文件时读取平台默认模型',async()=>{
+ const {loadOfficeTeamConfig}=await import('../extensions/office-team/config.mjs');
+ const {model}=await loadOfficeTeamConfig({OFFICE_MODEL_CONFIG:'/tmp/missing-pet-'+crypto.randomUUID(),LLM_MODEL:'gpt-6-local',LLM_BASE_URL:'http://127.0.0.1:1001/v1',LLM_API_KEY:'test-key'});
+ assert.equal(model.model,'gpt-6-local');assert.equal(model.apiKey,'test-key');assert.equal(model.baseUrl,'http://127.0.0.1:1001/v1');
 });

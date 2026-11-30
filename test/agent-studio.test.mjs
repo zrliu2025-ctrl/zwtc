@@ -69,12 +69,25 @@ test('设备阈值、隔离沙盒、L3 拦截、同款投影与跨空间访问�
  assert.equal((await req(root,{workspace_id:(await api('/api/bootstrap',undefined,other)).workspace.id,from_template_id:draft.id},other)).code,404);
  await api('/api/workspaces/join',{code:invite.code},other);
  const templates=(await api('/api/agent-studio/templates?workspace_id='+wid,undefined,other)).templates;
+ const teammate=await api('/api/bootstrap?workspace_id='+wid,undefined,other);assert.ok(!teammate.agents.some(a=>a.id===pub.agent_id));
  assert.equal(templates.length,1);assert.doesNotMatch(JSON.stringify(templates),/314|private|secret@|fixture-hidden|2027/);assert.match(templates[0].skills[0].sop_markdown,/核对耗材读数/);
  const clone=await api(root,{workspace_id:wid,from_template_id:draft.id},other);assert.equal(clone.draft.status,'draft');assert.notEqual(clone.draft.id,draft.id);
  assert.equal((await req(p+'/connection',undefined,other)).code,404);
  const id=await ticket(api,cid,pub.agent_id,'请购买一盒碳粉');await waitTask(api,id,['waiting_approval']);
  await api('/api/tasks/'+id+'/signals',{signal_id:crypto.randomUUID(),payload:{approved:false}});
  assert.match((await waitTask(api,id,['completed'])).output.message,/取消/);
+ const rid=await ticket(api,cid,pub.agent_id,'申购 450 元硒鼓');await waitTask(api,rid,['waiting_approval']);
+ const rejected={signal_id:crypto.randomUUID(),decision:'rejected',comment:'请先核实库存',payload:{}};
+ await api('/api/tasks/'+rid+'/signals',rejected);
+ assert.ok((await api('/api/tasks/'+rid+'/signals',rejected)).deduplicated);
+ const closed=await api('/api/tasks/'+rid);assert.equal(closed.status,'canceled');assert.equal(closed.progress.decision,'rejected');assert.equal(closed.events.at(-1).payload.comment,rejected.comment);
+ const alerts=await api('/api/notifications?workspace_id='+wid);
+ const resolved=alerts.notifications.find(n=>n.task_id===rid&&n.kind==='waiting_approval');assert.ok(resolved.read_at);assert.equal(resolved.body,'审批已拒绝');assert.equal(resolved.title,'申购 450 元硒鼓');
+ const approvedId=await ticket(api,cid,pub.agent_id,'请购买碳粉');await waitTask(api,approvedId,['waiting_approval']);
+ await api('/api/tasks/'+approvedId+'/signals',{signal_id:crypto.randomUUID(),decision:'approved',comment:'已核对预算',payload:{}});
+ await waitTask(api,approvedId,['completed']);
+ assert.ok((await api('/api/notifications?workspace_id='+wid)).notifications.find(n=>n.task_id===approvedId&&n.kind==='waiting_approval').read_at);
+
 });
 test('真实兼容协议传入指定工具、角色和选中的 SOP，缺少 Key 给出配置提示',async t=>{
  const calls=[];
@@ -140,4 +153,28 @@ test('发布后才能绑定自定义模型，网关需通过函数调用检查�
  assert.ok(stored.api_key_enc);assert.ok(!JSON.stringify(stored).includes(config.api_key));
  const id=await ticket(api,cid,session.draft.id,'请处理这句话');assert.equal((await waitTask(api,id,['completed'])).output.message,'由绑定模型完成的翻译');
  await api(p+'/connection',{kind:'default_model'});assert.equal((await api(p+'/connection')).custom_model,false);
+});
+
+test('编辑在独立草稿试测，复用原 Agent 和共享范围，保存版本记录',async t=>{
+ const {api,req,create,account,wid,app}=await fixture(t);
+ const seed=await create(),id=seed.draft.id,p=root+'/'+id;
+ for(const message of ['英语翻译','翻译问题','只在点名时工作','花钱之前先问'])await api(p+'/chat',{message});
+ await api(p+'/fitting-room/run',{test_input:'明天下午三点开会，可以吗？'});
+ await api(p+'/publish',{scope:'team',share_as_template:false});
+ const other=await account('editor-peer');const invite=await api('/api/invitations',{workspace_id:wid});
+ await api('/api/workspaces/join',{code:invite.code},other);
+ const directory=()=>api('/api/bootstrap?workspace_id='+wid,undefined,other);
+ assert.equal((await directory()).agents.find(a=>a.id===id).scope,'team');
+ assert.equal((await req(p+'/edit',{},other)).code,404);
+ const edit=await api(p+'/edit',{}),path=root+'/'+edit.draft.id;
+ assert.equal((await api(p+'/edit',{})).draft.id,edit.draft.id);
+ await api(path+'/draft',{patch:{name:'实验室翻译',summary:'负责团队翻译'}});
+ assert.notEqual((await directory()).agents.find(a=>a.id===id).name,'实验室翻译');
+ assert.equal((await req(path+'/publish',{})).code,409);
+ await api(path+'/fitting-room/run',{test_input:'明天下午三点开会，可以吗？'});
+ const done=await api(path+'/publish',{scope:'team',share_as_template:true});assert.equal(done.agent_id,id);
+ assert.equal((await api(path+'/publish',{})).agent_id,id);
+ const member=(await directory()).agents.find(a=>a.id===id);assert.equal(member.version,'1.0.1');assert.equal(member.name,'实验室翻译');assert.equal(member.is_shared_template,1);
+ const archive=JSON.parse(app.db.sqlite.prepare('SELECT blueprint FROM studio_versions WHERE agent_id=? AND version=?').get(id,'1.0.0').blueprint);assert.equal(archive.name,'中英翻译助手');
+ assert.equal((await api('/api/agent-studio/templates?workspace_id='+wid,undefined,other)).templates.length,1);
 });

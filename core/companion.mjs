@@ -41,7 +41,7 @@ export function createCompanion(db,services){
     WHERE t.agent_id=? AND t.conversation_id=? AND t.requested_by=? AND (t.status NOT IN ('completed','failed','canceled') OR t.id IN
     (SELECT id FROM tasks WHERE conversation_id=? ORDER BY created_at DESC LIMIT 25)) ORDER BY t.created_at DESC`,home.agent_id,home.conversation_id,uid,home.conversation_id)
   ]);
-  return {...home,cursor:cursor.n,...await secretary.state(uid),messages:messages.map(m=>({...m,sources:parse(m.metadata,{}).sources||[],metadata:undefined})),jobs:jobs.map(j=>({...j,waiting:parse(j.waiting),progress:parse(j.progress)}))};
+  return {...home,cursor:cursor.n,...await secretary.state(uid),messages:messages.map(m=>({...m,sources:parse(m.metadata,{}).sources||[],metadata:undefined})),jobs:jobs.map(j=>({...j,error:j.status==='failed'?'小智暂时无法完成这次请求，可以重试。':null,waiting:parse(j.waiting),progress:parse(j.progress)}))};
  }
  async function publish(uid,taskId,data){
   const home=ids(uid),task=await one(db,'SELECT t.*,pc.published_message_id FROM tasks t JOIN personal_commissions pc ON pc.task_id=t.id WHERE t.id=? AND t.agent_id=? AND t.requested_by=?',taskId,home.agent_id,uid);
@@ -58,7 +58,7 @@ export function createCompanion(db,services){
     [mid,origin.conversation_id,home.agent_id,content,JSON.stringify({personal_author:uid,reply_to:{id:origin.id,sender_id:uid,text:origin.text.slice(0,500)}}),stamp,taskId,task.revision,origin.conversation_id,uid]),
    statement(db,'UPDATE personal_commissions SET published_message_id=? WHERE task_id=? AND EXISTS(SELECT 1 FROM messages WHERE id=?)',[mid,taskId,mid]),
    statement(db,"UPDATE tasks SET status='completed',output=?,waiting=NULL,revision=revision+1,last_event_key=?,updated_at=? WHERE id=? AND EXISTS(SELECT 1 FROM messages WHERE id=?)",[JSON.stringify({content,message:'已发回「'+origin.name+'」',model:draft.model}),key,stamp,taskId,mid]),
-   statement(db,"INSERT INTO task_events(task_id,event_key,fingerprint,type,payload,created_at) SELECT ?,?,?,'completed',?,? WHERE EXISTS(SELECT 1 FROM messages WHERE id=?)",[taskId,key,key,JSON.stringify({message:'本人已确认发送'}),stamp,mid]),
+   statement(db,"INSERT INTO task_events(task_id,event_key,fingerprint,type,payload,created_at) SELECT ?,?,?,'completed',?,? WHERE EXISTS(SELECT 1 FROM messages WHERE id=?)",[taskId,key,key,JSON.stringify({message:'本人已确认发送',decision:'approved',comment:text(data.comment??'','审批备注',1000,false)}),stamp,mid]),
    statement(db,"INSERT INTO messages(id,conversation_id,sender_id,text,kind,metadata,created_at) SELECT ?,?,?,?,'text','{}',? WHERE EXISTS(SELECT 1 FROM messages WHERE id=?)",[id('msg'),home.conversation_id,home.agent_id,'已发回「'+origin.name+'」。',stamp,mid]),
    ...[[origin.workspace_id,origin.conversation_id,'message.created',mid,key],[home.workspace_id,home.conversation_id,'task.completed',taskId,key+'-private']].map(([wid,cid,type,entity,changeId])=>
     statement(db,'INSERT OR IGNORE INTO changes(id,workspace_id,conversation_id,type,entity_id,created_at) SELECT ?,?,?,?,?,? WHERE EXISTS(SELECT 1 FROM messages WHERE id=?)',[changeId,wid,cid,type,entity,stamp,mid]))

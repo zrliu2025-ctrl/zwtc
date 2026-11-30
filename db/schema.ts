@@ -82,6 +82,7 @@ export const agentStudioSessions=sqliteTable('agent_studio_sessions',{
  draft:text('draft').notNull(), messages:text('messages').notNull().default('[]'),
  revision:integer('revision').notNull().default(0), testedRevision:integer('tested_revision'),
  agentId:text('agent_id').unique().references(()=>agents.id), template:text('template'),
+ editingAgentId:text('editing_agent_id').references(()=>agents.id), baseVersion:text('base_version'),
  deviceId:text('device_id').references(()=>agents.id), updatedAt:integer('updated_at').notNull()
 },t=>[index('studio_owner_workspace').on(t.ownerId,t.workspaceId,t.updatedAt)]);
 
@@ -91,3 +92,7 @@ export const agentServiceConnections=sqliteTable('agent_service_connections',{
  queryParam:text('query_param').notNull().default(''),readRules:text('read_rules').notNull().default('[]'),tokenEnc:text('token_enc'),
  verifiedAt:integer('verified_at').notNull()
 });
+
+export const studioVersions=sqliteTable('studio_versions',{
+ agentId:text('agent_id').notNull().references(()=>agents.id),version:text('version').notNull(),blueprint:text('blueprint').notNull()
+},t=>[primaryKey({columns:[t.agentId,t.version]})]);

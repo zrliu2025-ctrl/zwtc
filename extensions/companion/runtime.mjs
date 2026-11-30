@@ -2,7 +2,7 @@ import {secretaryAnswer} from './secretary.mjs';
 import {rows} from '../../core/util.mjs';
 import {petKey} from '../../core/companion.mjs';
 import {loadOfficeTeamConfig} from '../office-team/config.mjs';
-import {createStewardModel} from '../steward/responses.mjs';
+import {redactSecrets,createStewardModel} from '../steward/responses.mjs';
 
 async function loadModel(){
  const {model}=await loadOfficeTeamConfig();
@@ -26,7 +26,8 @@ export function companionRuntime(services,{modelProvider=loadModel}={}){
    await secretaryAnswer({services,model,job,uid,origin,event,signal:combined});
   }catch(error){
    if(signal.aborted||ctl.signal.aborted)return;
-   const message=error.code==='MODEL_HTTP_429'?'GPT6 当前限流，请稍后重试。':error.code==='MODEL_UNREACHABLE'?'当前无法连接 GPT6 服务，请稍后重试。':error.message;
+   console.error('小智任务失败',job.task_id,redactSecrets(error.stack||error.message));
+   const message=error.code==='MODEL_HTTP_429'?'GPT6 当前限流，请稍后重试。':error.code==='MODEL_UNREACHABLE'?'当前无法连接 GPT6 服务，请稍后重试。':'小智暂时无法完成这次请求，请稍后重试。';
    await event('failed',{message:String(message||'小智暂时无法完成任务').slice(0,500)}).catch(()=>{});
   }finally{clearInterval(pulse);}
  }

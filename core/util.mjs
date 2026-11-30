@@ -16,3 +16,8 @@ export async function one(db,sql,...args){return statement(db,sql,args).first();
 export async function run(db,sql,...args){return statement(db,sql,args).run();}
 export function changeStatement(db,{workspaceId,conversationId=null,audienceUserId=null,type,entityId,key=id('chg')}){return statement(db,'INSERT OR IGNORE INTO changes(id,workspace_id,conversation_id,audience_user_id,type,entity_id,created_at) VALUES(?,?,?,?,?,?,?)',[key,workspaceId,conversationId,audienceUserId,type,entityId,now()]);}
 export function requireWrite(request){const origin=request.headers.get('origin');if(origin&&origin!==new URL(request.url).origin)fail(403,'ORIGIN_DENIED','禁止跨来源写入');if(request.headers.get('x-zhiwu-client')!=='web')fail(403,'CLIENT_HEADER_REQUIRED','请使用平台客户端或明确的 API 请求');}
+
+export function userTaskError(agentId,message){
+ if(!message||!String(agentId).startsWith('pet_'))return message;
+ return ['GPT6 当前限流，请稍后重试。','当前无法连接 GPT6 服务，请稍后重试。'].includes(message)?message:'小智暂时无法完成这次请求，可以重试。';
+}
